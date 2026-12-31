@@ -1,6 +1,7 @@
 use super::*;
 use clidb_core::{CommandError, CommandEvent, execute};
 use clidb_gpui::execution::{ExecutionState, Status};
+use clidb_gpui::i18n::Msg;
 use std::{
     sync::mpsc::{self, Receiver, SyncSender},
     time::{Duration, Instant},
@@ -114,61 +115,62 @@ impl Output {
         let run = self.state.get(id)?;
         let t = cx.theme();
         let (label, color) = match run.status() {
-            Status::Running => ("Đang chạy".into(), t.primary),
-            Status::StartupFailed(_) => ("Lỗi khởi chạy".into(), t.danger),
+            Status::Running => (Msg::Running.text().into(), t.primary),
+            Status::StartupFailed(_) => (Msg::Failed.text().into(), t.danger),
             Status::Finished(f) => (
-                f.exit_code
-                    .map_or_else(|| "Đã dừng".into(), |code| format!("Exit {code}")),
+                f.exit_code.map_or_else(
+                    || Msg::Stopped.text().into(),
+                    |code| format!("{} {code}", Msg::ExitCode.text()),
+                ),
                 if f.success { t.primary } else { t.danger },
             ),
         };
-        let heading = h_flex()
-            .px_3()
-            .py_1()
-            .gap_2()
-            .child(Icon::new(IconName::Terminal).size_4())
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(name.clone()),
-            )
-            .child(theme::code(cx).text_color(color).child(label))
-            .child(
-                theme::icon_button("copy-output", IconName::Copy, "Sao chép kết quả").on_click(
-                    cx.listener(|page, _, _, cx| {
-                        if let Some((id, _)) = &page.output.active
-                            && let Some(run) = page.output.state.get(id)
-                        {
-                            let text = run
-                                .lines()
-                                .iter()
-                                .map(|l| l.text.as_str())
-                                .collect::<Vec<_>>()
-                                .join("\n");
-                            cx.write_to_clipboard(ClipboardItem::new_string(text));
-                        }
-                    }),
-                ),
-            )
-            .child(
-                theme::icon_button("close-output", IconName::X, "Đóng kết quả").on_click(
-                    cx.listener(|page, _, _, cx| {
-                        page.output.active = None;
-                        cx.notify();
-                    }),
-                ),
-            );
+        let heading =
+            h_flex()
+                .px_3()
+                .py_1()
+                .gap_2()
+                .child(Icon::new(IconName::Terminal).size_4())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(name.clone()),
+                )
+                .child(theme::code(cx).text_color(color).child(label))
+                .child(
+                    theme::icon_button("copy-output", IconName::Copy, Msg::CopyOutput.text())
+                        .on_click(cx.listener(|page, _, _, cx| {
+                            if let Some((id, _)) = &page.output.active
+                                && let Some(run) = page.output.state.get(id)
+                            {
+                                let text = run
+                                    .lines()
+                                    .iter()
+                                    .map(|l| l.text.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join("\n");
+                                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                            }
+                        })),
+                )
+                .child(
+                    theme::icon_button("close-output", IconName::X, Msg::CloseOutput.text())
+                        .on_click(cx.listener(|page, _, _, cx| {
+                            page.output.active = None;
+                            cx.notify();
+                        })),
+                );
         let body = if run.lines().is_empty() {
             let hint = match run.status() {
                 Status::StartupFailed(err) => err
                     .detail
                     .clone()
-                    .unwrap_or_else(|| "Không thể khởi chạy lệnh".into()),
-                Status::Running => "Đang chờ dữ liệu…".into(),
-                Status::Finished(_) => "Không có đầu ra".into(),
+                    .unwrap_or_else(|| Msg::LaunchError.text().into()),
+                Status::Running => Msg::Waiting.text().into(),
+                Status::Finished(_) => Msg::NoOutput.text().into(),
             };
             theme::code(cx)
                 .px_3()

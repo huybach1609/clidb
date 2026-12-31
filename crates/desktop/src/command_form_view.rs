@@ -1,5 +1,6 @@
 //! Window-scoped command forms. The caller refreshes its list after a successful write.
 use crate::command_form::{CommandDraft, EnvRow, FormError};
+use crate::i18n::Msg;
 use clidb_core::{CliCommand, CommandError, Store};
 use gpui_kit::{
     App, AppContext as _, Div, Entity, Focusable as _, InteractiveElement as _, ParentElement as _,
@@ -128,26 +129,29 @@ impl Session {
                 let _ = cx.update(|window, cx| match result {
                     Ok(outcome) => {
                         let notice = match &outcome {
-                            CommandOutcome::Recovered { backup, .. } => Some(format!(
-                                "Không lưu thay đổi vì data.json bị lỗi. Đã đặt lại danh sách. Bản sao lưu nằm tại {}", backup.display()
-                            )),
+                            CommandOutcome::Recovered { backup, .. } => {
+                                Some(format!("{} {}", Msg::Recovered.text(), backup.display()))
+                            }
                             _ => None,
                         };
                         session.complete(outcome, window, cx);
                         if let Some(message) = notice {
                             window.open_alert_dialog(cx, move |dialog, _, _| {
-                                dialog.title("Đã sao lưu dữ liệu bị lỗi")
-                                    .description(message.clone()).ok_text("Đóng").centered()
+                                dialog
+                                    .title(Msg::Backup.text())
+                                    .description(message.clone())
+                                    .ok_text(Msg::Close.text())
+                                    .centered()
                             });
                         }
                     }
                     Err(error) => {
                         session.error.set(Some(match error.message_key.as_str() {
-                            "errors.saveCli.commandNotFound" => "Không tìm thấy lệnh.",
-                            "errors.saveCli.createDir" => "Không tạo được thư mục lưu trữ.",
-                            "errors.saveCli.readFile" => "Không đọc được file dữ liệu.",
-                            "errors.saveCli.restrictedEnv" => "Không được ghi đè biến hệ thống.",
-                            _ => "Không lưu được thay đổi. Kiểm tra quyền ghi và thử lại.",
+                            "errors.saveCli.commandNotFound" => Msg::Missing.text(),
+                            "errors.saveCli.createDir" => Msg::CreateDir.text(),
+                            "errors.saveCli.readFile" => Msg::ReadFile.text(),
+                            "errors.saveCli.restrictedEnv" => Msg::Restricted.text(),
+                            _ => Msg::SaveFailed.text(),
                         }));
                         session.busy.set(false);
                         window.refresh();
@@ -169,7 +173,7 @@ impl Session {
                     .child(
                         Button::new("cancel")
                             .outline()
-                            .label("Hủy")
+                            .label(Msg::Cancel.text())
                             .disabled(self.busy())
                             .on_click(move |_, w, c| cancel.cancel(w, c)),
                     )
@@ -203,8 +207,8 @@ fn input(
 impl Row {
     fn new(entry: EnvRow, window: &mut Window, cx: &mut App) -> Self {
         Self {
-            key: input(entry.key, "Tên biến", window, cx),
-            value: input(entry.value, "Giá trị", window, cx),
+            key: input(entry.key, Msg::Key.text(), window, cx),
+            value: input(entry.value, Msg::Value.text(), window, cx),
         }
     }
 }
@@ -257,7 +261,7 @@ impl Form {
                         self.rows[row - 1].key.focus_handle(cx)
                     }
                     FormError::MissingId => {
-                        session.error.set(Some("Lệnh thiếu mã định danh."));
+                        session.error.set(Some(Msg::MissingId.text()));
                         self.name.focus_handle(cx)
                     }
                 };
@@ -280,12 +284,12 @@ impl Form {
             .child(
                 v_flex()
                     .gap_1()
-                    .child("Tên lệnh")
+                    .child(Msg::Name.text())
                     .child(Input::new(&self.name).disabled(busy))
                     .children(
                         errors
                             .contains(&FormError::NameRequired)
-                            .then(|| warning("Tên là bắt buộc.", cx)),
+                            .then(|| warning(Msg::NameRequired.text(), cx)),
                     ),
             )
             .child(
@@ -300,21 +304,21 @@ impl Form {
                         c.stop_propagation();
                         w.focus_prev(c);
                     })
-                    .child("Lệnh")
+                    .child(Msg::Command.text())
                     .child(
                         Textarea::new(&self.command)
-                            .aria_label("Lệnh")
+                            .aria_label(Msg::Command.text())
                             .disabled(busy),
                     )
                     .children(
                         errors
                             .contains(&FormError::CommandRequired)
-                            .then(|| warning("Lệnh là bắt buộc.", cx)),
+                            .then(|| warning(Msg::CommandRequired.text(), cx)),
                     ),
             )
             .child(
                 Checkbox::new("root")
-                    .label("Cần quyền root (sudo)")
+                    .label(Msg::Root.text())
                     .checked(self.draft.requires_root)
                     .disabled(busy)
                     .on_click(move |checked, w, c| {
@@ -322,14 +326,14 @@ impl Form {
                         w.refresh();
                     }),
             )
-            .child("Biến môi trường");
+            .child(Msg::Env.text());
         if !self.rows.is_empty() {
             fields = fields.child(
                 h_flex()
                     .gap_2()
                     .text_color(cx.theme().muted_foreground)
-                    .child(div().flex_1().child("Tên biến"))
-                    .child(div().flex_1().child("Giá trị"))
+                    .child(div().flex_1().child(Msg::Key.text()))
+                    .child(div().flex_1().child(Msg::Value.text()))
                     .child(div().w(px(48.))),
             );
         }
@@ -338,9 +342,9 @@ impl Form {
             let remove = form.clone();
             let key = entry.key.clone();
             let message = if errors.contains(&FormError::InvalidKey { row }) {
-                Some("Tên biến chỉ gồm A–Z, a–z, số và dấu _. Không bắt đầu bằng số.")
+                Some(Msg::InvalidKey.text())
             } else if errors.contains(&FormError::RestrictedKey { row }) {
-                Some("Không được phép ghi đè biến hệ thống.")
+                Some(Msg::Restricted.text())
             } else {
                 None
             };
@@ -353,22 +357,22 @@ impl Form {
                             .child(
                                 div().flex_1().min_w_0().child(
                                     Input::new(&entry.key)
-                                        .aria_label(format!("Tên biến {row}"))
+                                        .aria_label(format!("{} {row}", Msg::Key.text()))
                                         .disabled(busy),
                                 ),
                             )
                             .child(
                                 div().flex_1().min_w_0().child(
                                     Input::new(&entry.value)
-                                        .aria_label(format!("Giá trị {row}"))
+                                        .aria_label(format!("{} {row}", Msg::Value.text()))
                                         .disabled(busy),
                                 ),
                             )
                             .child(
                                 Button::new(("remove", key.entity_id()))
                                     .ghost()
-                                    .label("Bỏ")
-                                    .tooltip(format!("Bỏ biến {row}"))
+                                    .label(Msg::Remove.text())
+                                    .tooltip(format!("{} {row}", Msg::RemoveVariable.text()))
                                     .disabled(busy)
                                     .on_click(move |_, w, c| {
                                         remove.update(c, |state, c| {
@@ -392,7 +396,7 @@ impl Form {
             h_flex().child(
                 Button::new("add-env")
                     .outline()
-                    .label("Thêm biến")
+                    .label(Msg::AddVariable.text())
                     .disabled(busy)
                     .on_click(move |_, w, c| {
                         let entry = Row::new(EnvRow::default(), w, c);
@@ -446,12 +450,17 @@ fn open(
     callback: Callback,
 ) {
     let session = Session::new(store, callback);
-    let name = input(std::mem::take(&mut draft.name), "Tên lệnh", window, cx);
+    let name = input(
+        std::mem::take(&mut draft.name),
+        Msg::Name.text(),
+        window,
+        cx,
+    );
     let command = cx.new(|cx| {
         TextareaState::new(window, cx)
             .rows(3)
             .default_value(std::mem::take(&mut draft.command))
-            .placeholder("Nhập lệnh shell")
+            .placeholder(Msg::Placeholder.text())
     });
     let rows = std::mem::take(&mut draft.envs)
         .into_iter()
@@ -472,9 +481,9 @@ fn open(
         let body = form.read(cx).body(form.clone(), state.busy(), cx);
         dialog
             .title(if editing {
-                "Cập nhật lệnh"
+                Msg::Update.text()
             } else {
-                "Tạo lệnh"
+                Msg::Create.text()
             })
             .centered()
             .w(px(520.))
@@ -491,7 +500,7 @@ fn open(
                 state.footer(
                     Button::new("save")
                         .primary()
-                        .label("Lưu")
+                        .label(Msg::Save.text())
                         .on_click(move |_, w, c| {
                             target.update(c, |s, c| s.save(editing, &save, w, c))
                         }),

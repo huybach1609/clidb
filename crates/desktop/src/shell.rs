@@ -1,4 +1,5 @@
 use crate::theme;
+use clidb_gpui::i18n::Msg;
 use gpui_kit::{
     App, Bounds, Div, FontWeight, ParentElement as _, Styled as _, WindowBounds, WindowDecorations,
     WindowOptions,
@@ -33,7 +34,13 @@ pub fn frame(cx: &App) -> Div {
                     )
                     .child(div().font_weight(FontWeight::SEMIBOLD).child("CLIDB")),
             )
-            .child(h_flex().px_2().child(theme::switch(cx))),
+            .child(
+                h_flex()
+                    .px_2()
+                    .child(crate::preferences::language())
+                    .child(theme::switch(cx))
+                    .child(crate::preferences::about()),
+            ),
     )
 }
 
@@ -50,7 +57,7 @@ pub fn toolbar(cx: &App) -> Div {
             div()
                 .text_lg()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child("Lệnh đã lưu"),
+                .child(Msg::SavedCommands.text()),
         )
 }
 

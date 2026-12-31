@@ -1,5 +1,6 @@
 //! Explicit confirmation before deleting a saved command.
 use crate::command_form_view::{CommandOutcome, Mutation, Session};
+use crate::i18n::Msg;
 use clidb_core::{CliCommand, Store};
 use gpui_kit::{
     App, Window,
@@ -25,9 +26,9 @@ pub fn open_delete(
         let delete = state.clone();
         let id = target.clone();
         dialog
-            .title("Xóa lệnh?")
+            .title(Msg::Confirm.text())
             .centered()
-            .description(format!("Lệnh “{name}” sẽ bị xóa vĩnh viễn."))
+            .description(format!("“{name}” {}", Msg::Permanent.text()))
             .close_button(false)
             .keyboard(!state.busy())
             .on_cancel(move |_, w, c| {
@@ -39,7 +40,7 @@ pub fn open_delete(
                 state.footer(
                     Button::new("delete")
                         .danger()
-                        .label("Xóa")
+                        .label(Msg::Delete.text())
                         .on_click(move |_, w, c| delete.submit(Mutation::Delete(id.clone()), w, c)),
                     cx,
                 ),

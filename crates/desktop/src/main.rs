@@ -1,4 +1,5 @@
 mod commands;
+mod preferences;
 mod shell;
 mod theme;
 
@@ -13,7 +14,7 @@ fn main() {
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
-            theme::init(cx);
+            preferences::restore(cx);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();

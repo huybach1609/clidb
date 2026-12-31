@@ -1,3 +1,4 @@
+use clidb_gpui::i18n::Msg;
 use gpui_kit::{
     App, Div, SharedString, Styled as _, Window,
     assets::IconName,
@@ -8,8 +9,12 @@ use gpui_kit::{
     div, rgb,
 };
 
-pub fn init(cx: &mut App) {
-    Theme::sync_system_appearance(None, cx);
+pub fn init(mode: Option<ThemeMode>, cx: &mut App) {
+    if let Some(mode) = mode {
+        Theme::change(mode, None, cx);
+    } else {
+        Theme::sync_system_appearance(None, cx);
+    }
     apply_palette(cx);
 }
 
@@ -61,16 +66,22 @@ pub fn icon_button(
 
 pub fn switch(cx: &App) -> Button {
     let (icon, label, next) = if cx.theme().is_dark() {
-        (
-            IconName::Sun,
-            "Chuyển sang giao diện sáng",
-            ThemeMode::Light,
-        )
+        (IconName::Sun, Msg::UseLight.text(), ThemeMode::Light)
     } else {
-        (IconName::Moon, "Chuyển sang giao diện tối", ThemeMode::Dark)
+        (IconName::Moon, Msg::UseDark.text(), ThemeMode::Dark)
     };
     icon_button("theme", icon, label).on_click(move |_, window: &mut Window, cx| {
         Theme::change(next, Some(window), cx);
         apply_palette(cx);
+        crate::preferences::save(
+            "theme",
+            if cx.theme().is_dark() {
+                "dark"
+            } else {
+                "light"
+            },
+            window,
+            cx,
+        );
     })
 }
