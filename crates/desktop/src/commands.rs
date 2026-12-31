@@ -1,3 +1,4 @@
+mod keyboard;
 mod output;
 mod reorder;
 use crate::{APP_ID, shell, theme};
@@ -29,6 +30,8 @@ use gpui_kit::{
 use reorder::{DragCommand, DropPosition, PersistOutcome, ReorderState};
 
 pub(crate) struct CommandPage {
+    digits: keyboard::Digits,
+    focus: Option<gpui_kit::FocusHandle>,
     output: output::Output,
     reorder: ReorderState,
     commands: Vec<CliCommand>,
@@ -61,6 +64,8 @@ impl CommandPage {
             Err(message) => (Vec::new(), Some(message)),
         };
         Self {
+            digits: Default::default(),
+            focus: None,
             output: Default::default(),
             reorder: Default::default(),
             commands,
@@ -94,12 +99,19 @@ impl CommandPage {
 
     fn list(&self, cx: &Context<Self>) -> Div {
         let view = cx.weak_entity();
-        let list = uniform_list("commands", self.commands.len(), move |range, _, cx| {
+        let list = uniform_list("commands", self.commands.len(), move |range, window, cx| {
             let Some(page) = view.upgrade() else {
                 return Vec::new();
             };
             let state = page.read(cx);
             let total = state.commands.len();
+            let index_hint = window.is_window_active()
+                && keyboard::modifier(window.modifiers())
+                && !state.reorder.saving
+                && state
+                    .focus
+                    .as_ref()
+                    .is_some_and(|focus| focus.contains_focused(window, cx));
             let can_reorder = total > 1 && !state.reorder.saving;
             range
                 .filter_map(|i| {
@@ -109,6 +121,7 @@ impl CommandPage {
                             command,
                             i,
                             total,
+                            index_hint && i < 9,
                             selected,
                             state.reorder.is_dragging(&command.id),
                             state.reorder.indicator_for(&command.id),
@@ -294,6 +307,13 @@ impl CommandPage {
                 cx.notify();
             });
         };
+        // A popup item disappears on activation. Restore to the stable page
+        // instead of handing the dialog a weak reference to that item.
+        if !matches!(action, FormAction::Create)
+            && let Some(focus) = &self.focus
+        {
+            focus.focus(window, cx);
+        }
         match &action {
             FormAction::Create => open_create(store, window, cx, done),
             FormAction::Edit(id) | FormAction::Delete(id) => {
@@ -318,6 +338,7 @@ fn row(
     command: &CliCommand,
     index: usize,
     total: usize,
+    hint: bool,
     selected: bool,
     dragging: bool,
     drop_indicator: Option<DropPosition>,
@@ -558,7 +579,13 @@ fn row(
                         .rounded_md()
                         .bg(theme.primary.opacity(0.1))
                         .text_color(theme.primary)
-                        .child(Icon::new(IconName::Terminal).size_4()),
+                        .map(|badge| {
+                            if hint {
+                                badge.child((index + 1).to_string())
+                            } else {
+                                badge.child(Icon::new(IconName::Terminal).size_4())
+                            }
+                        }),
                 )
                 .child(
                     div()
@@ -616,7 +643,7 @@ fn row(
 }
 
 impl Render for CommandPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !cx.has_active_drag() {
             self.reorder.clear_drag();
         }
@@ -678,14 +705,25 @@ impl Render for CommandPage {
                         })),
                 )
         });
+        let initial = self.focus.is_none();
+        let focus = self.focus.get_or_insert_with(|| cx.focus_handle());
+        if initial && window.focused(cx).is_none() && !window.has_active_dialog(cx) {
+            focus.focus(window, cx);
+        }
         let frame = shell::frame(cx)
-            .on_key_down(cx.listener(|page, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" && cx.has_active_drag() {
-                    cx.stop_active_drag(window);
-                    page.reorder.clear_drag();
+            .track_focus(focus)
+            .on_modifiers_changed(cx.listener(
+                |page, event: &gpui_kit::ModifiersChangedEvent, _, cx| {
+                    if !event.modifiers.control && !event.modifiers.platform {
+                        page.digits = Default::default();
+                    }
                     cx.notify();
-                }
+                },
+            ))
+            .on_key_up(cx.listener(|page, event: &gpui_kit::KeyUpEvent, _, _| {
+                page.digits.release(&event.keystroke.key)
             }))
+            .on_key_down(cx.listener(Self::key_down))
             .child(toolbar)
             .children(error_banner);
         if self.commands.is_empty() {
@@ -740,7 +778,7 @@ impl Render for CommandPage {
 mod tests {
     use super::*;
 
-    fn sample(i: usize) -> CliCommand {
+    pub(super) fn sample(i: usize) -> CliCommand {
         CliCommand {
             id: format!("id-{i}"),
             name: "Kiểm tra dịch vụ".into(),
@@ -773,6 +811,8 @@ mod tests {
             commands: vec![sample(1), sample(2)],
             error: None,
             selected: Some("id-2".into()),
+            digits: Default::default(),
+            focus: None,
             output: Default::default(),
             reorder: Default::default(),
             scroll: UniformListScrollHandle::new(),
