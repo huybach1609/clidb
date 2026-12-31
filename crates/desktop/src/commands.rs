@@ -775,37 +775,77 @@ impl Render for CommandPage {
             .child(toolbar)
             .children(error_banner);
         if self.commands.is_empty() {
+            let is_error = self.error.is_some();
+            let theme = cx.theme();
+            let icon = if is_error {
+                Icon::new(IconName::FileCode)
+                    .size_6()
+                    .text_color(theme.danger)
+            } else {
+                Icon::new(IconName::SquareTerminal)
+                    .size_6()
+                    .text_color(theme.primary)
+            };
+            let action =
+                if is_error {
+                    Button::new("empty-reload")
+                        .outline()
+                        .icon(Icon::new(IconName::RefreshCw))
+                        .label(Msg::Reload.text())
+                        .on_click(cx.listener(|page, _, _, cx| {
+                            let fresh = Self::load();
+                            page.reorder.invalidate();
+                            page.commands = fresh.commands;
+                            page.error = fresh.error;
+                            page.scroll = fresh.scroll;
+                            page.selected = None;
+                            cx.notify();
+                        }))
+                } else {
+                    Button::new("empty-create")
+                        .outline()
+                        .icon(Icon::new(IconName::Plus))
+                        .label(Msg::Add.text())
+                        .on_click(cx.listener(|page, _, window, cx| {
+                            page.form(FormAction::Create, window, cx)
+                        }))
+                };
             return frame
                 .child(
                     shell::content()
                         .items_center()
                         .justify_center()
-                        .gap_2()
-                        .p_4()
+                        .gap_3()
+                        .p_8()
                         .child(
-                            Icon::new(if self.error.is_some() {
-                                IconName::FileCode
-                            } else {
-                                IconName::SquareTerminal
-                            })
-                            .size_8()
-                            .text_color(cx.theme().primary),
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .size_12()
+                                .rounded_lg()
+                                .bg(theme.muted)
+                                .child(icon),
                         )
                         .child(
                             div()
+                                .text_base()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(self.error.unwrap_or(Msg::Empty).text()),
                         )
                         .child(
                             div()
-                                .text_color(cx.theme().muted_foreground)
+                                .max_w(gpui_kit::rems(24.))
+                                .text_center()
+                                .text_color(theme.muted_foreground)
                                 .text_sm()
-                                .child(if self.error.is_some() {
+                                .child(if is_error {
                                     Msg::CheckFile.text()
                                 } else {
                                     Msg::First.text()
                                 }),
-                        ),
+                        )
+                        .child(div().pt_1().child(action)),
                 )
                 .children(self.output.panel(cx));
         }
