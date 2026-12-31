@@ -33,3 +33,25 @@ fn main() {
             .detach_and_log_err(cx);
         });
 }
+
+#[cfg(test)]
+pub(crate) mod test_locale {
+    use gpui_kit::component::{locale, set_locale};
+    use std::sync::Mutex;
+
+    static LOCK: Mutex<()> = Mutex::new(());
+
+    struct Restore(String);
+
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            set_locale(&self.0);
+        }
+    }
+
+    pub(crate) fn with_lock<R>(f: impl FnOnce() -> R) -> R {
+        let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _restore = Restore(locale().to_string());
+        f()
+    }
+}

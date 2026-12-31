@@ -2,10 +2,13 @@ use super::*;
 use clidb_core::{CommandError, CommandEvent, execute};
 use clidb_gpui::execution::{ExecutionState, Status};
 use clidb_gpui::i18n::Msg;
+use gpui_kit::rgb;
 use std::{
     sync::mpsc::{self, Receiver, SyncSender},
     time::{Duration, Instant},
 };
+
+const TERMINAL: u32 = 0x09090b;
 
 enum Message {
     Event(CommandEvent),
@@ -114,56 +117,92 @@ impl Output {
         let (id, name) = self.active.as_ref()?;
         let run = self.state.get(id)?;
         let t = cx.theme();
-        let (label, color) = match run.status() {
-            Status::Running => (Msg::Running.text().into(), t.primary),
-            Status::StartupFailed(_) => (Msg::Failed.text().into(), t.danger),
-            Status::Finished(f) => (
-                f.exit_code.map_or_else(
+        let (icon, label, color) = match run.status() {
+            Status::Running => (
+                IconName::LoaderCircle,
+                Msg::Running.text().into(),
+                t.success,
+            ),
+            Status::StartupFailed(_) => {
+                (IconName::CircleAlert, Msg::Failed.text().into(), t.danger)
+            }
+            Status::Finished(f) => {
+                let text = f.exit_code.map_or_else(
                     || Msg::Stopped.text().into(),
                     |code| format!("{} {code}", Msg::ExitCode.text()),
-                ),
-                if f.success { t.primary } else { t.danger },
-            ),
-        };
-        let heading =
-            h_flex()
-                .px_3()
-                .py_1()
-                .gap_2()
-                .child(Icon::new(IconName::Terminal).size_4())
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(name.clone()),
-                )
-                .child(theme::code(cx).text_color(color).child(label))
-                .child(
-                    theme::icon_button("copy-output", IconName::Copy, Msg::CopyOutput.text())
-                        .on_click(cx.listener(|page, _, _, cx| {
-                            if let Some((id, _)) = &page.output.active
-                                && let Some(run) = page.output.state.get(id)
-                            {
-                                let text = run
-                                    .lines()
-                                    .iter()
-                                    .map(|l| l.text.as_str())
-                                    .collect::<Vec<_>>()
-                                    .join("\n");
-                                cx.write_to_clipboard(ClipboardItem::new_string(text));
-                            }
-                        })),
-                )
-                .child(
-                    theme::icon_button("close-output", IconName::X, Msg::CloseOutput.text())
-                        .on_click(cx.listener(|page, _, _, cx| {
-                            page.output.active = None;
-                            cx.notify();
-                        })),
                 );
-        let body = if run.lines().is_empty() {
+                if f.success {
+                    (IconName::CircleCheck, text, t.success)
+                } else {
+                    (IconName::CircleX, text, t.danger)
+                }
+            }
+        };
+        let empty = run.lines().is_empty();
+        let heading = h_flex()
+            .flex_shrink_0()
+            .px_5()
+            .py_2()
+            .gap_2()
+            .border_b_1()
+            .border_color(t.border)
+            .child(
+                Icon::new(IconName::Terminal)
+                    .size_4()
+                    .flex_shrink_0()
+                    .text_color(t.muted_foreground),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(name.clone()),
+            )
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .gap_1()
+                    .px_1p5()
+                    .py_0p5()
+                    .rounded_sm()
+                    .bg(color.opacity(0.10))
+                    .text_color(color)
+                    .text_xs()
+                    .child(Icon::new(icon).size_3())
+                    .child(label),
+            )
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .gap_1()
+                    .child(
+                        theme::icon_button("copy-output", IconName::Copy, Msg::CopyOutput.text())
+                            .disabled(empty)
+                            .on_click(cx.listener(|page, _, _, cx| {
+                                if let Some((id, _)) = &page.output.active
+                                    && let Some(run) = page.output.state.get(id)
+                                {
+                                    let text = run
+                                        .lines()
+                                        .iter()
+                                        .map(|l| l.text.as_str())
+                                        .collect::<Vec<_>>()
+                                        .join("\n");
+                                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                                }
+                            })),
+                    )
+                    .child(
+                        theme::icon_button("close-output", IconName::X, Msg::CloseOutput.text())
+                            .on_click(cx.listener(|page, _, _, cx| {
+                                page.output.active = None;
+                                cx.notify();
+                            })),
+                    ),
+            );
+        let body = if empty {
             let hint = match run.status() {
                 Status::StartupFailed(err) => err
                     .detail
@@ -172,10 +211,13 @@ impl Output {
                 Status::Running => Msg::Waiting.text().into(),
                 Status::Finished(_) => Msg::NoOutput.text().into(),
             };
-            theme::code(cx)
-                .px_3()
-                .text_color(t.muted_foreground)
-                .child(hint)
+            shell::content().bg(rgb(TERMINAL)).child(
+                theme::code(cx)
+                    .px_5()
+                    .py_3()
+                    .text_color(rgb(0x71717a))
+                    .child(hint),
+            )
         } else {
             let page = cx.weak_entity();
             let key = id.clone();
@@ -192,14 +234,25 @@ impl Output {
                     range
                         .filter_map(|i| {
                             run.lines().get(i).map(|line| {
+                                let color = if line.stream == "stderr" {
+                                    0xfb7185
+                                } else {
+                                    0xe4e4e7
+                                };
                                 theme::code(cx)
+                                    .flex()
                                     .h_5()
-                                    .px_3()
-                                    .truncate()
-                                    .when(line.stream == "stderr", |row| {
-                                        row.text_color(cx.theme().danger)
-                                    })
-                                    .child(line.text.clone())
+                                    .px_4()
+                                    .gap_2()
+                                    .text_color(rgb(color))
+                                    .child(div().text_color(rgb(0x52525b)).child("$"))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .child(line.text.clone()),
+                                    )
                             })
                         })
                         .collect()
@@ -209,6 +262,8 @@ impl Output {
             .track_scroll(&self.scroll);
             shell::content()
                 .relative()
+                .py_2()
+                .bg(rgb(TERMINAL))
                 .child(lines)
                 .vertical_scrollbar(&self.scroll)
         };
@@ -221,7 +276,6 @@ impl Output {
                 .border_t_1()
                 .border_color(t.border)
                 .bg(t.muted)
-                .pb_2()
                 .child(heading)
                 .child(body),
         )

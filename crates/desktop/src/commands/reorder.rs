@@ -452,13 +452,14 @@ mod tests {
                 assert_eq!(backup, expected_backup);
                 assert_eq!(fs::read_to_string(&backup).unwrap(), "invalid");
                 assert!(commands.is_empty());
-                use gpui_kit::component::{locale, set_locale};
-                let previous = locale().to_string();
-                set_locale("en");
-                let english = recovery_notice(&backup);
-                set_locale("vi");
-                let vietnamese = recovery_notice(&backup);
-                set_locale(&previous);
+                let (english, vietnamese) = crate::test_locale::with_lock(|| {
+                    use gpui_kit::component::set_locale;
+                    set_locale("en");
+                    let en = recovery_notice(&backup);
+                    set_locale("vi");
+                    let vi = recovery_notice(&backup);
+                    (en, vi)
+                });
                 assert!(english.contains("data.json was corrupt"));
                 assert!(vietnamese.contains("data.json bị lỗi"));
                 for notice in [english, vietnamese] {

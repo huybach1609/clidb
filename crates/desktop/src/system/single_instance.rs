@@ -321,6 +321,11 @@ mod tests {
         }
         assert!(sock.exists(), "dropped raw listener leaves stale socket");
 
+        // Parallel tests fork shells that briefly inherit the listener until exec.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while UnixStream::connect(&sock).is_ok() && std::time::Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
         let outcome = acquire_at(sock.clone()).unwrap();
         assert!(matches!(outcome, AcquireOutcome::Primary(_)));
         drop(outcome);

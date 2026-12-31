@@ -6,30 +6,34 @@ use gpui_kit::{
         ActiveTheme as _, Icon, Sizable as _, Theme, ThemeMode,
         button::{Button, ButtonVariants as _},
     },
-    div, rgb,
+    div,
 };
 
 pub fn init(mode: Option<ThemeMode>, cx: &mut App) {
+    let fonts: Vec<std::borrow::Cow<'static, [u8]>> = vec![
+        include_bytes!("../assets/fonts/Inter-400.ttf").into(),
+        include_bytes!("../assets/fonts/Inter-500.ttf").into(),
+        include_bytes!("../assets/fonts/Inter-600.ttf").into(),
+        include_bytes!("../assets/fonts/Inter-700.ttf").into(),
+        include_bytes!("../assets/fonts/JetBrainsMono-400.ttf").into(),
+        include_bytes!("../assets/fonts/JetBrainsMono-600.ttf").into(),
+    ];
+    if let Err(err) = cx.text_system().add_fonts(fonts) {
+        eprintln!("clidb: could not load bundled fonts: {err}");
+    }
     if let Some(mode) = mode {
         Theme::change(mode, None, cx);
     } else {
         Theme::sync_system_appearance(None, cx);
     }
-    apply_palette(cx);
+    apply_fonts(cx);
 }
 
-fn apply_palette(cx: &mut App) {
+/// Theme changes reset the families, so reapply them after every change.
+fn apply_fonts(cx: &mut App) {
     Theme::update(cx, |theme| {
-        let (brand, hover, pressed, ink) = if theme.is_dark() {
-            (0x62dbc3, 0x85e6d2, 0x4ec4ad, 0x092f2b)
-        } else {
-            (0x087568, 0x086357, 0x064c45, 0xffffff)
-        };
-        theme.colors.primary = rgb(brand).into();
-        theme.colors.primary_hover = rgb(hover).into();
-        theme.colors.primary_active = rgb(pressed).into();
-        theme.colors.primary_foreground = rgb(ink).into();
-        theme.colors.ring = theme.colors.primary;
+        theme.font_family = "Inter".into();
+        theme.mono_font_family = "JetBrains Mono".into();
     });
 }
 
@@ -71,7 +75,7 @@ pub fn toggle(window: &mut Window, cx: &mut App) {
         ThemeMode::Dark
     };
     Theme::change(next, Some(window), cx);
-    apply_palette(cx);
+    apply_fonts(cx);
     crate::system::sync_menus(cx);
     crate::preferences::save(
         "theme",
