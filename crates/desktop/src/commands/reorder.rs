@@ -1,4 +1,4 @@
-use clidb_core::{CliCommand, Store};
+use clidb_core::{CliCommand, CommandError, Store};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, FontWeight, IntoElement, ParentElement as _, Render,
     Styled as _, Window,
@@ -6,6 +6,7 @@ use gpui_kit::{
     component::{ActiveTheme as _, Icon, h_flex},
     div, px,
 };
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum DropPosition {
@@ -196,12 +197,36 @@ pub(super) fn plan_step(
     Some(next)
 }
 
-pub(super) fn persist_order(
-    store: &Store,
-    ordered_ids: &[String],
-) -> Result<(), (&'static str, Option<Vec<CliCommand>>)> {
+#[derive(Debug)]
+pub(super) enum PersistOutcome {
+    Saved,
+    Recovered {
+        backup: PathBuf,
+        snapshot: Result<Vec<CliCommand>, CommandError>,
+    },
+    Failed {
+        message: &'static str,
+        snapshot: Option<Vec<CliCommand>>,
+    },
+}
+
+pub(super) fn recovery_notice(backup: &Path) -> String {
+    format!(
+        "Không lưu thay đổi vì data.json bị lỗi. Đã đặt lại danh sách. Bản sao lưu nằm tại {}",
+        backup.display()
+    )
+}
+
+pub(super) fn persist_order(store: &Store, ordered_ids: &[String]) -> PersistOutcome {
     match store.reorder(ordered_ids) {
-        Ok(()) => Ok(()),
+        Ok(()) => PersistOutcome::Saved,
+        Err(CommandError {
+            recovery_backup: Some(backup),
+            ..
+        }) => PersistOutcome::Recovered {
+            backup,
+            snapshot: store.snapshot(),
+        },
         Err(err) => {
             let message = match err.message_key.as_str() {
                 "errors.saveCli.createDir" => "Không tạo được thư mục lưu trữ.",
@@ -209,7 +234,10 @@ pub(super) fn persist_order(
                 "errors.saveCli.deserialize" => "Không đọc được data.json.",
                 _ => "Không lưu được thứ tự lệnh. Đã khôi phục thứ tự trước đó.",
             };
-            Err((message, store.snapshot().ok()))
+            PersistOutcome::Failed {
+                message,
+                snapshot: store.snapshot().ok(),
+            }
         }
     }
 }
@@ -268,14 +296,20 @@ mod tests {
         // Drag first after last: [a, b, c] -> [b, c, a]
         let moved_down = plan_drop(&initial, "id-a", "id-c", DropPosition::After).unwrap();
         assert_eq!(ids(&moved_down), vec!["id-b", "id-c", "id-a"]);
-        persist_order(&store, &id_strings(&moved_down)).unwrap();
+        assert!(matches!(
+            persist_order(&store, &id_strings(&moved_down)),
+            PersistOutcome::Saved
+        ));
         let reopened = Store::new(&dir).snapshot().unwrap();
         assert_eq!(ids(&reopened), vec!["id-b", "id-c", "id-a"]);
 
         // Drag last before first: [b, c, a] -> [a, b, c]
         let moved_up = plan_drop(&reopened, "id-a", "id-b", DropPosition::Before).unwrap();
         assert_eq!(ids(&moved_up), vec!["id-a", "id-b", "id-c"]);
-        persist_order(&store, &id_strings(&moved_up)).unwrap();
+        assert!(matches!(
+            persist_order(&store, &id_strings(&moved_up)),
+            PersistOutcome::Saved
+        ));
         let reopened_again = Store::new(&dir).snapshot().unwrap();
         assert_eq!(ids(&reopened_again), vec!["id-a", "id-b", "id-c"]);
 
@@ -336,9 +370,13 @@ mod tests {
             ro.set_mode(0o500);
             fs::set_permissions(&data_dir, ro).unwrap();
 
-            let err = persist_order(&store, &id_strings(&proposed)).unwrap_err();
-            assert!(!err.0.is_empty());
-            let rolled_back = err.1.unwrap_or_else(|| initial.clone());
+            let PersistOutcome::Failed { message, snapshot } =
+                persist_order(&store, &id_strings(&proposed))
+            else {
+                panic!("expected persist failure for read-only directory");
+            };
+            assert!(!message.is_empty());
+            let rolled_back = snapshot.unwrap_or_else(|| initial.clone());
             assert_eq!(ids(&rolled_back), vec!["id-1", "id-2", "id-3"]);
 
             let mut rw = fs::metadata(&data_dir).unwrap().permissions();
@@ -350,9 +388,13 @@ mod tests {
         let blocked_dir = temp_dir("blocked");
         fs::write(blocked_dir.join("clidb"), b"not a directory").unwrap();
         let blocked_store = Store::new(&blocked_dir);
-        let err = persist_order(&blocked_store, &id_strings(&proposed)).unwrap_err();
-        assert!(!err.0.is_empty());
-        assert!(err.1.is_none());
+        let PersistOutcome::Failed { message, snapshot } =
+            persist_order(&blocked_store, &id_strings(&proposed))
+        else {
+            panic!("expected persist failure when clidb is not a directory");
+        };
+        assert!(!message.is_empty());
+        assert!(snapshot.is_none());
 
         // Stale save generation should be ignored after reload invalidation.
         let mut state = ReorderState::default();
@@ -391,5 +433,35 @@ mod tests {
                 .command,
             "echo second"
         );
+    }
+
+    #[test]
+    fn corrupt_data_json_reports_recovery_backup_and_resets_store() {
+        let dir = temp_dir("corrupt");
+        let store = Store::new(&dir);
+        store.create(cmd("id-1", "Một", "echo 1")).unwrap();
+        store.create(cmd("id-2", "Hai", "echo 2")).unwrap();
+
+        fs::write(dir.join("clidb/data.json"), "invalid").unwrap();
+        let outcome = persist_order(&store, &["id-2".into(), "id-1".into()]);
+        let expected_backup = dir.join("clidb/data.corrupt.json");
+
+        match outcome {
+            PersistOutcome::Recovered {
+                backup,
+                snapshot: Ok(commands),
+            } => {
+                assert_eq!(backup, expected_backup);
+                assert_eq!(fs::read_to_string(&backup).unwrap(), "invalid");
+                assert!(commands.is_empty());
+                let notice = recovery_notice(&backup);
+                assert!(notice.contains(&backup.display().to_string()));
+                assert!(notice.contains("data.json bị lỗi"));
+            }
+            other => panic!("expected recovery outcome, got {other:?}"),
+        }
+
+        assert!(Store::new(&dir).snapshot().unwrap().is_empty());
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

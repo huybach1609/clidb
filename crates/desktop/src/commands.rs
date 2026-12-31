@@ -17,7 +17,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, UniformListScrollHandle, WeakEntity, Window,
     assets::IconName,
     component::{
-        ActiveTheme as _, Icon, h_flex,
+        ActiveTheme as _, Icon, WindowExt as _, h_flex,
         menu::{DropdownMenu as _, PopupMenuItem},
         scroll::ScrollableElement as _,
     },
@@ -25,7 +25,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px, uniform_list,
 };
-use reorder::{DragCommand, DropPosition, ReorderState};
+use reorder::{DragCommand, DropPosition, PersistOutcome, ReorderState};
 
 pub(crate) struct CommandPage {
     output: output::Output,
@@ -192,7 +192,12 @@ enum FormAction {
 }
 
 impl CommandPage {
-    fn commit_reorder(&mut self, next: Vec<CliCommand>, cx: &mut Context<Self>) {
+    fn commit_reorder(
+        &mut self,
+        next: Vec<CliCommand>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.reorder.saving {
             return;
         }
@@ -211,23 +216,44 @@ impl CommandPage {
         let pending = cx.background_executor().spawn(async move {
             reorder::persist_order(&Store::new(dir.join(APP_ID)), &ordered_ids)
         });
-        cx.spawn(async move |view, cx| {
-            let result = pending.await;
-            let _ = view.update(cx, |page, cx| match result {
-                Ok(()) => {
-                    if page.reorder.finish_save(generation, None) {
-                        cx.notify();
+        let view = cx.weak_entity();
+        window
+            .spawn(cx, async move |cx| {
+                let result = pending.await;
+                let _ = cx.update(|window, cx| {
+                    let mut notice = None;
+                    let _ = view.update(cx, |page, cx| match result {
+                        PersistOutcome::Saved => {
+                            if page.reorder.finish_save(generation, None) {
+                                cx.notify();
+                            }
+                        }
+                        PersistOutcome::Recovered { backup, snapshot } => {
+                            if page.reorder.finish_save(generation, None) {
+                                notice = Some(reorder::recovery_notice(&backup));
+                                page.apply_outcome(CommandOutcome::Recovered { backup, snapshot });
+                                cx.notify();
+                            }
+                        }
+                        PersistOutcome::Failed { message, snapshot } => {
+                            if page.reorder.finish_save(generation, Some(message)) {
+                                page.commands = snapshot.unwrap_or(previous);
+                                cx.notify();
+                            }
+                        }
+                    });
+                    if let Some(message) = notice {
+                        window.open_alert_dialog(cx, move |dialog, _, _| {
+                            dialog
+                                .title("Đã sao lưu dữ liệu bị lỗi")
+                                .description(message.clone())
+                                .ok_text("Đóng")
+                                .centered()
+                        });
                     }
-                }
-                Err((message, snapshot)) => {
-                    if page.reorder.finish_save(generation, Some(message)) {
-                        page.commands = snapshot.unwrap_or(previous);
-                        cx.notify();
-                    }
-                }
-            });
-        })
-        .detach();
+                });
+            })
+            .detach();
     }
 
     fn apply_outcome(&mut self, outcome: CommandOutcome) {
@@ -343,10 +369,10 @@ fn row(
             PopupMenuItem::new(label)
                 .icon(Icon::new(icon))
                 .disabled(disabled)
-                .on_click(move |_, _, cx| {
+                .on_click(move |_, window, cx| {
                     let _ = view.update(cx, |page, cx| {
                         if let Some(next) = reorder::plan_step(&page.commands, &id, delta) {
-                            page.commit_reorder(next, cx);
+                            page.commit_reorder(next, window, cx);
                         }
                     });
                 })
@@ -472,13 +498,13 @@ fn row(
                 }
             })
             .can_drop(move |drag, _, _| drag.is::<DragCommand>())
-            .on_drop::<DragCommand>(move |drag, _, cx| {
+            .on_drop::<DragCommand>(move |drag, window, cx| {
                 let _ = drop_view.update(cx, |page, cx| {
                     if let Some(position) = page.reorder.indicator_for(&drop_id)
                         && let Some(next) =
                             reorder::plan_drop(&page.commands, &drag.id, &drop_id, position)
                     {
-                        page.commit_reorder(next, cx);
+                        page.commit_reorder(next, window, cx);
                         return;
                     }
                     if page.reorder.clear_drag() {
