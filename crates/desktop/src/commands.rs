@@ -201,6 +201,12 @@ impl CommandPage {
                 }
                 self.output.forget(&id);
             }
+            CommandOutcome::Recovered { snapshot, .. } => {
+                self.error = snapshot.is_err().then_some("Không đọc được data.json");
+                self.commands = snapshot.unwrap_or_default();
+                self.selected = None;
+                self.scroll = UniformListScrollHandle::new();
+            }
             CommandOutcome::Cancelled => {}
         }
     }

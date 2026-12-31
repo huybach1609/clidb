@@ -43,7 +43,7 @@ impl Store {
             Err(e) if recover => {
                 // Keep the original intact until the backup has succeeded.
                 let backup = self.dir.join("data.corrupt.json");
-                let temp = self.stage(content.as_bytes())?;
+                let temp = Self::stage(&self.dir, content.as_bytes())?;
                 let saved = match temp.persist_noclobber(&backup) {
                     Ok(_) => backup,
                     Err(err) if err.error.kind() == ErrorKind::AlreadyExists => {
@@ -53,33 +53,58 @@ impl Store {
                     Err(err) => return Err(write_error(err)),
                 };
                 self.write(&[])?;
-                Err(CommandError::with_detail(
+                let mut error = CommandError::with_detail(
                     "errors.saveCli.deserialize",
                     format!("{e}; backed up to {}", saved.display()),
-                ))
+                );
+                error.recovery_backup = Some(saved);
+                Err(error)
             }
             Err(e) => Err(CommandError::with_detail("errors.saveCli.deserialize", e)),
         }
     }
 
-    fn stage(&self, bytes: &[u8]) -> Result<NamedTempFile> {
-        fs::create_dir_all(&self.dir)
-            .map_err(|e| CommandError::with_detail("errors.saveCli.createDir", e))?;
+    fn stage(dir: &Path, bytes: &[u8]) -> Result<NamedTempFile> {
         let mut temp = tempfile::Builder::new()
             .prefix("data-")
             .suffix(".json")
-            .tempfile_in(&self.dir)
+            .tempfile_in(dir)
             .map_err(write_error)?;
         temp.write_all(bytes).map_err(write_error)?;
         temp.as_file().sync_all().map_err(write_error)?;
         Ok(temp)
     }
 
+    fn write_target(&self) -> Result<PathBuf> {
+        let mut path = self.dir.join("data.json");
+        // Resolve even a dangling link so the first save creates its target.
+        for _ in 0..40 {
+            match fs::symlink_metadata(&path) {
+                Ok(meta) if meta.is_symlink() => {
+                    let link = fs::read_link(&path).map_err(write_error)?;
+                    path.pop();
+                    path.push(link);
+                }
+                Ok(_) => return Ok(path),
+                Err(e) if e.kind() == ErrorKind::NotFound => return Ok(path),
+                Err(e) => return Err(write_error(e)),
+            }
+        }
+        Err(write_error("Too many symbolic links"))
+    }
+
     fn write(&self, commands: &[CliCommand]) -> Result<()> {
         let bytes = serde_json::to_vec_pretty(commands)
             .map_err(|e| CommandError::with_detail("errors.saveCli.serialize", e))?;
-        self.stage(&bytes)?
-            .persist(self.dir.join("data.json"))
+        fs::create_dir_all(&self.dir)
+            .map_err(|e| CommandError::with_detail("errors.saveCli.createDir", e))?;
+        let target = self.write_target()?;
+        // Rename must stay on the destination filesystem.
+        let parent = target
+            .parent()
+            .ok_or_else(|| write_error("Invalid data path"))?;
+        Self::stage(parent, &bytes)?
+            .persist(target)
             .map_err(write_error)?;
         Ok(())
     }

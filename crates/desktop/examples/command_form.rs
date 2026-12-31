@@ -44,6 +44,10 @@ impl Render for Fixture {
                                     this.command = None;
                                     eprintln!("deleted");
                                 }
+                                CommandOutcome::Recovered { snapshot, .. } => {
+                                    this.command = snapshot.unwrap().pop();
+                                    eprintln!("recovered");
+                                }
                                 CommandOutcome::Cancelled => {
                                     let commands = Store::new(&this.path).snapshot().unwrap();
                                     assert!(commands.last() == this.command.as_ref());

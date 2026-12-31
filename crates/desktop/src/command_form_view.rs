@@ -25,6 +25,10 @@ use std::{
 pub enum CommandOutcome {
     Saved(CliCommand),
     Deleted(String),
+    Recovered {
+        backup: std::path::PathBuf,
+        snapshot: Result<Vec<CliCommand>, CommandError>,
+    },
     Cancelled,
 }
 
@@ -38,6 +42,19 @@ pub(super) enum Mutation {
 
 impl Mutation {
     fn apply(self, store: &Store) -> Result<CommandOutcome, CommandError> {
+        match self.persist(store) {
+            Err(CommandError {
+                recovery_backup: Some(backup),
+                ..
+            }) => Ok(CommandOutcome::Recovered {
+                backup,
+                snapshot: store.snapshot(),
+            }),
+            result => result,
+        }
+    }
+
+    fn persist(self, store: &Store) -> Result<CommandOutcome, CommandError> {
         match self {
             Self::Create(command) => {
                 store.create(command.clone())?;
@@ -109,7 +126,21 @@ impl Session {
             .spawn(cx, async move |cx| {
                 let result = pending.await;
                 let _ = cx.update(|window, cx| match result {
-                    Ok(outcome) => session.complete(outcome, window, cx),
+                    Ok(outcome) => {
+                        let notice = match &outcome {
+                            CommandOutcome::Recovered { backup, .. } => Some(format!(
+                                "Không lưu thay đổi vì data.json bị lỗi. Đã đặt lại danh sách. Bản sao lưu nằm tại {}", backup.display()
+                            )),
+                            _ => None,
+                        };
+                        session.complete(outcome, window, cx);
+                        if let Some(message) = notice {
+                            window.open_alert_dialog(cx, move |dialog, _, _| {
+                                dialog.title("Đã sao lưu dữ liệu bị lỗi")
+                                    .description(message.clone()).ok_text("Đóng").centered()
+                            });
+                        }
+                    }
                     Err(error) => {
                         session.error.set(Some(match error.message_key.as_str() {
                             "errors.saveCli.commandNotFound" => "Không tìm thấy lệnh.",
@@ -497,6 +528,26 @@ mod tests {
                 FormError::InvalidKey { row: 1 },
                 FormError::RestrictedKey { row: 2 }
             ]
+        );
+    }
+
+    #[test]
+    fn corruption_after_load_ends_the_dialog_instead_of_allowing_retry() {
+        let path = std::env::temp_dir().join(format!("clidb-301-{}", std::process::id()));
+        fs::create_dir(&path).unwrap();
+        let store = Store::new(&path);
+        let mut draft = CommandDraft::create("sample");
+        draft.name = "Kiểm tra".into();
+        draft.command = "true".into();
+        store.create(draft.to_command().unwrap()).unwrap();
+        let loaded = store.snapshot().unwrap().pop().unwrap();
+        fs::write(path.join("clidb/data.json"), "invalid").unwrap();
+        let outcome = Mutation::Update(loaded).apply(&store);
+        let backup = path.join("clidb/data.corrupt.json");
+        assert_eq!(fs::read_to_string(&backup).unwrap(), "invalid");
+        fs::remove_dir_all(path).unwrap();
+        assert!(
+            matches!(outcome, Ok(CommandOutcome::Recovered { backup: saved, snapshot: Ok(commands) }) if saved == backup && commands.is_empty())
         );
     }
 

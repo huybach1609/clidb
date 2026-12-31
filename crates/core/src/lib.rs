@@ -23,6 +23,9 @@ pub struct CommandError {
     pub message_key: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// Present only after the corrupt file was backed up and reset successfully.
+    #[serde(skip)]
+    pub recovery_backup: Option<std::path::PathBuf>,
 }
 
 impl CommandError {
@@ -30,6 +33,7 @@ impl CommandError {
         Self {
             message_key: key.to_owned(),
             detail,
+            recovery_backup: None,
         }
     }
 

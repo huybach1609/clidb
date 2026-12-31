@@ -81,3 +81,21 @@ fn protected_environment_does_not_overwrite_storage() {
     assert!(store.update(bad).is_err());
     assert_eq!(store.list().unwrap(), [command("a")]);
 }
+
+#[cfg(unix)]
+#[test]
+fn writes_preserve_relative_symlink_and_update_target() {
+    let dir = tempdir().unwrap();
+    let store = Store::new(dir.path());
+    let db = dir.path().join("clidb/data.json");
+    fs::create_dir(db.parent().unwrap()).unwrap();
+    let target = dir.path().join("commands.json");
+    fs::write(&target, "[]").unwrap();
+    std::os::unix::fs::symlink("../commands.json", &db).unwrap();
+    store.create(command("linked")).unwrap();
+    assert!(db.is_symlink());
+    assert_eq!(
+        serde_json::from_slice::<Vec<CliCommand>>(&fs::read(target).unwrap()).unwrap(),
+        [command("linked")]
+    );
+}
