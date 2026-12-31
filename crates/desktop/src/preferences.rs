@@ -65,6 +65,7 @@ pub fn language() -> impl gpui_kit::IntoElement {
                     .checked(english() == (code == "en"))
                     .on_click(move |_, window, cx| {
                         set_locale(code);
+                        crate::system::sync_menus(cx);
                         cx.refresh_windows();
                         save("language", code, window, cx);
                     })
@@ -74,27 +75,31 @@ pub fn language() -> impl gpui_kit::IntoElement {
         })
 }
 
+pub fn open_about(window: &mut Window, cx: &mut App) {
+    window.open_alert_dialog(cx, |dialog, _, _| {
+        dialog
+            .centered()
+            .title(format!("{} CLIDB", Msg::About.text()))
+            .description(format!(
+                "{} {}\n\n{}",
+                Msg::Version.text(),
+                env!("CARGO_PKG_VERSION"),
+                Msg::Blurb.text()
+            ))
+            .show_cancel(true)
+            .cancel_text(Msg::Close.text())
+            .ok_text("GitHub")
+            .on_cancel(|_, _, _| true)
+            .on_ok(|_, _, cx| {
+                cx.open_url("https://github.com/huybach1609/clidb");
+                true
+            })
+    });
+}
+
 pub fn about() -> Button {
     theme::icon_button("about", IconName::Info, Msg::About.text()).on_click(|_, window, cx| {
-        window.open_alert_dialog(cx, |dialog, _, _| {
-            dialog
-                .centered()
-                .title(format!("{} CLIDB", Msg::About.text()))
-                .description(format!(
-                    "{} {}\n\n{}",
-                    Msg::Version.text(),
-                    env!("CARGO_PKG_VERSION"),
-                    Msg::Blurb.text()
-                ))
-                .show_cancel(true)
-                .cancel_text(Msg::Close.text())
-                .ok_text("GitHub")
-                .on_cancel(|_, _, _| true)
-                .on_ok(|_, _, cx| {
-                    cx.open_url("https://github.com/huybach1609/clidb");
-                    true
-                })
-        });
+        open_about(window, cx);
     })
 }
 

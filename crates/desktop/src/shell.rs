@@ -25,6 +25,8 @@ pub fn frame(cx: &App) -> Div {
         TitleBar::new()
             .child(
                 h_flex()
+                    .h_full()
+                    .min_w_0()
                     .gap_2()
                     .px_2()
                     .child(
@@ -32,10 +34,12 @@ pub fn frame(cx: &App) -> Div {
                             .size_5()
                             .text_color(cx.theme().primary),
                     )
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child("CLIDB")),
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child("CLIDB"))
+                    .children(crate::system::menu_bar(cx)),
             )
             .child(
                 h_flex()
+                    .flex_shrink_0()
                     .px_2()
                     .child(crate::preferences::language())
                     .child(theme::switch(cx))

@@ -64,24 +64,34 @@ pub fn icon_button(
         .tooltip(label)
 }
 
-pub fn switch(cx: &App) -> Button {
-    let (icon, label, next) = if cx.theme().is_dark() {
-        (IconName::Sun, Msg::UseLight.text(), ThemeMode::Light)
+pub fn toggle(window: &mut Window, cx: &mut App) {
+    let next = if cx.theme().is_dark() {
+        ThemeMode::Light
     } else {
-        (IconName::Moon, Msg::UseDark.text(), ThemeMode::Dark)
+        ThemeMode::Dark
     };
-    icon_button("theme", icon, label).on_click(move |_, window: &mut Window, cx| {
-        Theme::change(next, Some(window), cx);
-        apply_palette(cx);
-        crate::preferences::save(
-            "theme",
-            if cx.theme().is_dark() {
-                "dark"
-            } else {
-                "light"
-            },
-            window,
-            cx,
-        );
+    Theme::change(next, Some(window), cx);
+    apply_palette(cx);
+    crate::system::sync_menus(cx);
+    crate::preferences::save(
+        "theme",
+        if cx.theme().is_dark() {
+            "dark"
+        } else {
+            "light"
+        },
+        window,
+        cx,
+    );
+}
+
+pub fn switch(cx: &App) -> Button {
+    let (icon, label) = if cx.theme().is_dark() {
+        (IconName::Sun, Msg::UseLight.text())
+    } else {
+        (IconName::Moon, Msg::UseDark.text())
+    };
+    icon_button("theme", icon, label).on_click(|_, window: &mut Window, cx| {
+        toggle(window, cx);
     })
 }
