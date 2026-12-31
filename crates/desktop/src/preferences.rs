@@ -4,7 +4,7 @@ use gpui_kit::{
     Anchor, App, Window,
     assets::IconName,
     component::{
-        Sizable as _, ThemeMode, WindowExt as _,
+        Icon, Sizable as _, ThemeMode, WindowExt as _,
         button::{Button, ButtonVariants as _},
         menu::{DropdownMenu as _, PopupMenuItem},
         set_locale,
@@ -56,7 +56,7 @@ pub fn language() -> impl gpui_kit::IntoElement {
     Button::new("language")
         .small()
         .ghost()
-        .label(if english() { "EN" } else { "VI" })
+        .icon(Icon::new(IconName::Languages))
         .accessibility_label(Msg::Language.text())
         .tooltip(Msg::Language.text())
         .dropdown_menu_with_anchor(Anchor::TopRight, |menu, _, _| {
@@ -95,12 +95,6 @@ pub fn open_about(window: &mut Window, cx: &mut App) {
                 true
             })
     });
-}
-
-pub fn about() -> Button {
-    theme::icon_button("about", IconName::Info, Msg::About.text()).on_click(|_, window, cx| {
-        open_about(window, cx);
-    })
 }
 
 #[cfg(test)]

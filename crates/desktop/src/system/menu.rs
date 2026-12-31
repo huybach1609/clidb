@@ -1,14 +1,12 @@
 use clidb_gpui::i18n::Msg;
 use gpui_kit::{
-    App, Div, Entity, Global, KeyBinding, Menu, MenuItem, OsAction, OwnedMenu, ParentElement as _,
-    Styled as _, Window, actions,
+    App, IntoElement, KeyBinding, Menu, MenuItem, OsAction, OwnedMenu, Window, actions,
     base::GlobalState,
     component::{
         ActiveTheme as _,
         input::{Copy, Cut, Paste, Redo, SelectAll, Undo},
-        menu::{AppMenuBar, set_window_menu},
+        menu::set_window_menu,
     },
-    div,
 };
 
 actions!(
@@ -24,12 +22,6 @@ actions!(
         Quit,
     ]
 );
-
-struct MenuBarGlobal {
-    bar: Entity<AppMenuBar>,
-}
-
-impl Global for MenuBarGlobal {}
 
 fn with_active_window(cx: &mut App, f: impl FnOnce(&mut Window, &mut App)) {
     let Some(handle) = cx
@@ -94,12 +86,6 @@ pub(super) fn init(cx: &mut App) {
     });
 
     sync(cx);
-
-    #[cfg(not(target_os = "macos"))]
-    {
-        let bar = AppMenuBar::new(cx);
-        cx.set_global(MenuBarGlobal { bar });
-    }
 }
 
 pub fn build_menus(dark: bool) -> Vec<Menu> {
@@ -171,16 +157,13 @@ pub(super) fn sync(cx: &mut App) {
     cx.set_menus(menus);
     set_window_menu(Msg::MenuWindow.text(), cx);
     GlobalState::global_mut(cx).set_app_menus(owned);
-    if let Some(bar) = cx.try_global::<MenuBarGlobal>().map(|g| g.bar.clone()) {
-        bar.update(cx, |bar, cx| bar.reload(cx));
-    }
 }
 
-pub(super) fn bar(window: &Window, cx: &App) -> Option<Div> {
+pub(super) fn button(cx: &App) -> Option<impl IntoElement> {
     #[cfg(target_os = "macos")]
     {
-        let _ = (window, cx);
-        None
+        let _ = cx;
+        None::<gpui_kit::Div>
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -188,58 +171,52 @@ pub(super) fn bar(window: &Window, cx: &App) -> Option<Div> {
             Anchor,
             assets::IconName,
             component::menu::{DropdownMenu as _, PopupMenuItem},
-            px,
         };
 
-        let compact = window.viewport_size().width < px(660.);
-        if compact {
-            let dark = cx.theme().is_dark();
-            let button =
-                crate::theme::icon_button("compact-menu", IconName::Menu, Msg::MenuFile.text())
-                    .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
-                        menu.item(PopupMenuItem::new(Msg::MenuFullscreen.text()).on_click(
-                            |_, window, cx| window.dispatch_action(Box::new(ToggleFullscreen), cx),
-                        ))
-                        .item(
-                            PopupMenuItem::new(Msg::MenuDarkMode.text())
-                                .checked(dark)
-                                .on_click(|_, window, cx| {
-                                    window.dispatch_action(Box::new(ToggleDarkMode), cx)
-                                }),
-                        )
-                        .separator()
-                        .item(PopupMenuItem::new(Msg::MenuMinimize.text()).on_click(
-                            |_, window, cx| window.dispatch_action(Box::new(MinimizeWindow), cx),
-                        ))
-                        .item(
-                            PopupMenuItem::new(Msg::MenuZoom.text()).on_click(|_, window, cx| {
-                                window.dispatch_action(Box::new(ZoomWindow), cx)
-                            }),
-                        )
-                        .item(PopupMenuItem::new(Msg::MenuCloseWindow.text()).on_click(
-                            |_, window, cx| window.dispatch_action(Box::new(CloseWindow), cx),
-                        ))
-                        .separator()
-                        .item(
-                            PopupMenuItem::new(format!("{} CLIDB…", Msg::About.text())).on_click(
-                                |_, window, cx| window.dispatch_action(Box::new(OpenAbout), cx),
-                            ),
-                        )
-                        .separator()
-                        .item(PopupMenuItem::new(Msg::MenuRestart.text()).on_click(
-                            |_, window, cx| window.dispatch_action(Box::new(Restart), cx),
-                        ))
-                        .item(
-                            PopupMenuItem::new(Msg::MenuQuit.text()).on_click(|_, window, cx| {
-                                window.dispatch_action(Box::new(Quit), cx)
-                            }),
-                        )
-                    });
-            Some(div().flex().items_center().h_full().pl_1().child(button))
-        } else {
-            cx.try_global::<MenuBarGlobal>()
-                .map(|g| div().h_full().min_w_0().pl_2().child(g.bar.clone()))
-        }
+        let dark = cx.theme().is_dark();
+        let button = crate::theme::icon_button("compact-menu", IconName::Menu, Msg::Menu.text())
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                menu.item(PopupMenuItem::new(Msg::MenuFullscreen.text()).on_click(
+                    |_, window, cx| window.dispatch_action(Box::new(ToggleFullscreen), cx),
+                ))
+                .item(
+                    PopupMenuItem::new(Msg::MenuDarkMode.text())
+                        .checked(dark)
+                        .on_click(|_, window, cx| {
+                            window.dispatch_action(Box::new(ToggleDarkMode), cx)
+                        }),
+                )
+                .separator()
+                .item(
+                    PopupMenuItem::new(Msg::MenuMinimize.text()).on_click(|_, window, cx| {
+                        window.dispatch_action(Box::new(MinimizeWindow), cx)
+                    }),
+                )
+                .item(
+                    PopupMenuItem::new(Msg::MenuZoom.text())
+                        .on_click(|_, window, cx| window.dispatch_action(Box::new(ZoomWindow), cx)),
+                )
+                .item(
+                    PopupMenuItem::new(Msg::MenuCloseWindow.text()).on_click(|_, window, cx| {
+                        window.dispatch_action(Box::new(CloseWindow), cx)
+                    }),
+                )
+                .separator()
+                .item(
+                    PopupMenuItem::new(format!("{} CLIDB…", Msg::About.text()))
+                        .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenAbout), cx)),
+                )
+                .separator()
+                .item(
+                    PopupMenuItem::new(Msg::MenuRestart.text())
+                        .on_click(|_, window, cx| window.dispatch_action(Box::new(Restart), cx)),
+                )
+                .item(
+                    PopupMenuItem::new(Msg::MenuQuit.text())
+                        .on_click(|_, window, cx| window.dispatch_action(Box::new(Quit), cx)),
+                )
+            });
+        Some(button)
     }
 }
 

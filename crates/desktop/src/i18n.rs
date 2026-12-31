@@ -71,6 +71,7 @@ pub enum Msg {
     NoOutput,
     Reorder,
     Language,
+    Menu,
     About,
     Version,
     Blurb,
@@ -102,7 +103,7 @@ impl Msg {
 
     fn translate(self, english: bool) -> &'static str {
         let (vi, en) = match self {
-            Self::SavedCommands => ("Lệnh đã lưu", "Saved commands"),
+            Self::SavedCommands => ("Lệnh", "Commands"),
             Self::UseLight => ("Chuyển sang giao diện sáng", "Use light theme"),
             Self::UseDark => ("Chuyển sang giao diện tối", "Use dark theme"),
             Self::DataDir => (
@@ -196,6 +197,7 @@ impl Msg {
                 "Could not save command order. Previous order restored.",
             ),
             Self::Language => ("Ngôn ngữ", "Language"),
+            Self::Menu => ("Menu", "Menu"),
             Self::About => ("Giới thiệu", "About"),
             Self::Version => ("Phiên bản", "Version"),
             Self::Blurb => (

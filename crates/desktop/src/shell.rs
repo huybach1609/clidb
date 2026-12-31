@@ -1,12 +1,12 @@
 use crate::theme;
 use clidb_gpui::i18n::Msg;
 use gpui_kit::{
-    App, Bounds, Div, FontWeight, ParentElement as _, Styled as _, Window, WindowBounds,
-    WindowDecorations, WindowOptions,
-    assets::IconName,
-    component::{ActiveTheme as _, Icon, TitleBar, h_flex},
-    div, px, size,
+    App, Bounds, Div, FontWeight, Image, ImageFormat, IntoElement, ParentElement as _, Styled as _,
+    WindowBounds, WindowDecorations, WindowOptions,
+    component::{ActiveTheme as _, TitleBar, h_flex},
+    div, img, px, size,
 };
+use std::sync::{Arc, LazyLock};
 
 pub fn options(cx: &App) -> WindowOptions {
     let bounds = Bounds::centered(None, size(px(800.), px(600.)), cx);
@@ -20,7 +20,19 @@ pub fn options(cx: &App) -> WindowOptions {
     }
 }
 
-pub fn frame(window: &Window, cx: &App) -> Div {
+/// The logo shared with the Tauri build.
+fn logo() -> Arc<Image> {
+    static LOGO: LazyLock<Arc<Image>> = LazyLock::new(|| {
+        Arc::new(Image::from_bytes(
+            ImageFormat::Png,
+            include_bytes!("../assets/app-icon.png").to_vec(),
+        ))
+    });
+    LOGO.clone()
+}
+
+pub fn frame(count: Option<usize>, actions: impl IntoElement, cx: &App) -> Div {
+    let theme = cx.theme();
     theme::surface(cx).overflow_hidden().child(
         TitleBar::new()
             .child(
@@ -29,51 +41,39 @@ pub fn frame(window: &Window, cx: &App) -> Div {
                     .min_w_0()
                     .gap_2()
                     .pl_3()
-                    .pr_2()
-                    .child(
-                        Icon::new(IconName::SquareTerminal)
-                            .size_4()
-                            .flex_shrink_0()
-                            .text_color(cx.theme().primary),
-                    )
+                    .child(img(logo()).size(px(18.)).flex_shrink_0())
                     .child(
                         div()
-                            .flex_shrink_0()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("CLIDB"),
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::BOLD)
+                            .child(Msg::SavedCommands.text()),
                     )
-                    .children(crate::system::menu_bar(window, cx)),
+                    .children(count.map(|count| {
+                        div()
+                            .flex_shrink_0()
+                            .px_2()
+                            .rounded_full()
+                            .border_1()
+                            .border_color(theme.border)
+                            .bg(theme.muted)
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(count.to_string())
+                    })),
             )
             .child(
                 h_flex()
                     .flex_shrink_0()
                     .gap_1()
-                    .px_2()
+                    .pr_2()
+                    .children(crate::system::menu_button(cx))
                     .child(crate::preferences::language())
                     .child(theme::switch(cx))
-                    .child(crate::preferences::about()),
+                    .child(actions)
+                    .child(div().ml_1().h_4().w(px(1.)).bg(theme.border)),
             ),
     )
-}
-
-pub fn toolbar(cx: &App) -> Div {
-    h_flex()
-        .flex_shrink_0()
-        .justify_between()
-        .gap_3()
-        .px_5()
-        .py_4()
-        .border_b_1()
-        .border_color(cx.theme().border)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_lg()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(Msg::SavedCommands.text()),
-        )
 }
 
 pub fn content() -> Div {

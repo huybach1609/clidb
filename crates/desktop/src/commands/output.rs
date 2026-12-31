@@ -2,11 +2,13 @@ use super::*;
 use clidb_core::{CommandError, CommandEvent, execute};
 use clidb_gpui::execution::{ExecutionState, Status};
 use clidb_gpui::i18n::Msg;
-use gpui_kit::component::Disableable as _;
+use gpui_kit::rgb;
 use std::{
     sync::mpsc::{self, Receiver, SyncSender},
     time::{Duration, Instant},
 };
+
+const TERMINAL: u32 = 0x09090b;
 
 enum Message {
     Event(CommandEvent),
@@ -119,7 +121,7 @@ impl Output {
             Status::Running => (
                 IconName::LoaderCircle,
                 Msg::Running.text().into(),
-                t.primary,
+                t.success,
             ),
             Status::StartupFailed(_) => {
                 (IconName::CircleAlert, Msg::Failed.text().into(), t.danger)
@@ -209,11 +211,13 @@ impl Output {
                 Status::Running => Msg::Waiting.text().into(),
                 Status::Finished(_) => Msg::NoOutput.text().into(),
             };
-            theme::code(cx)
-                .px_5()
-                .py_3()
-                .text_color(t.muted_foreground)
-                .child(hint)
+            shell::content().bg(rgb(TERMINAL)).child(
+                theme::code(cx)
+                    .px_5()
+                    .py_3()
+                    .text_color(rgb(0x71717a))
+                    .child(hint),
+            )
         } else {
             let page = cx.weak_entity();
             let key = id.clone();
@@ -230,14 +234,25 @@ impl Output {
                     range
                         .filter_map(|i| {
                             run.lines().get(i).map(|line| {
+                                let color = if line.stream == "stderr" {
+                                    0xfb7185
+                                } else {
+                                    0xe4e4e7
+                                };
                                 theme::code(cx)
+                                    .flex()
                                     .h_5()
-                                    .px_5()
-                                    .truncate()
-                                    .when(line.stream == "stderr", |row| {
-                                        row.text_color(cx.theme().danger)
-                                    })
-                                    .child(line.text.clone())
+                                    .px_4()
+                                    .gap_2()
+                                    .text_color(rgb(color))
+                                    .child(div().text_color(rgb(0x52525b)).child("$"))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .child(line.text.clone()),
+                                    )
                             })
                         })
                         .collect()
@@ -248,6 +263,7 @@ impl Output {
             shell::content()
                 .relative()
                 .py_2()
+                .bg(rgb(TERMINAL))
                 .child(lines)
                 .vertical_scrollbar(&self.scroll)
         };

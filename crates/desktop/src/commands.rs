@@ -9,7 +9,11 @@ use clidb_gpui::{
     command_form_view::{CommandOutcome, open_create, open_edit},
     execution::Status,
 };
-use gpui_kit::component::{Sizable as _, button::Button};
+use gpui_kit::component::{
+    Disableable as _, Sizable as _,
+    button::{Button, ButtonVariants as _},
+    tooltip::Tooltip,
+};
 use gpui_kit::{
     Anchor, App, ClipboardItem, Context, Div, DragMoveEvent, FontWeight, InteractiveElement as _,
     IntoElement, KeyDownEvent, ParentElement as _, Render, Stateful,
@@ -19,7 +23,6 @@ use gpui_kit::{
         ActiveTheme as _, Icon, WindowExt as _, h_flex,
         menu::{DropdownMenu as _, PopupMenuItem},
         scroll::ScrollableElement as _,
-        v_flex,
     },
     div,
     prelude::FluentBuilder as _,
@@ -48,10 +51,6 @@ enum CommandAction {
 
 fn find<'a>(commands: &'a [CliCommand], id: &str) -> Option<&'a CliCommand> {
     commands.iter().find(|command| command.id == id)
-}
-
-fn command_preview(command: &str) -> String {
-    command.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 impl CommandPage {
@@ -115,6 +114,7 @@ impl CommandPage {
                     .as_ref()
                     .is_some_and(|focus| focus.contains_focused(window, cx));
             let can_reorder = total > 1 && !state.reorder.saving;
+            let wide = window.viewport_size().width >= px(1024.);
             range
                 .filter_map(|i| {
                     state.commands.get(i).map(|command| {
@@ -124,6 +124,7 @@ impl CommandPage {
                             i,
                             total,
                             index_hint && i < 9,
+                            wide,
                             selected,
                             state.reorder.is_dragging(&command.id),
                             state.reorder.indicator_for(&command.id),
@@ -140,6 +141,8 @@ impl CommandPage {
         .track_scroll(&self.scroll);
         shell::content()
             .relative()
+            .pt_4()
+            .pb_2()
             .child(list)
             .vertical_scrollbar(&self.scroll)
     }
@@ -269,6 +272,16 @@ impl CommandPage {
             .detach();
     }
 
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        let fresh = Self::load();
+        self.reorder.invalidate();
+        self.commands = fresh.commands;
+        self.error = fresh.error;
+        self.scroll = fresh.scroll;
+        self.selected = None;
+        cx.notify();
+    }
+
     fn apply_outcome(&mut self, outcome: CommandOutcome) {
         match outcome {
             CommandOutcome::Saved(command) => {
@@ -341,6 +354,7 @@ fn row(
     index: usize,
     total: usize,
     hint: bool,
+    wide: bool,
     selected: bool,
     dragging: bool,
     drop_indicator: Option<DropPosition>,
@@ -350,6 +364,9 @@ fn row(
     cx: &App,
 ) -> Stateful<Div> {
     let id = command.id.clone();
+    let row_id = id.clone();
+    let form_view = page.clone();
+    let form_id = id.clone();
     let running = matches!(status, Some(Status::Running));
     let run_action = if running {
         CommandAction::Show
@@ -492,20 +509,175 @@ fn row(
                 )
         })
         .child(Icon::new(IconName::GripVertical).size_4());
-    h_flex()
-        .id(format!("row-{id}"))
-        .relative()
-        .w_full()
-        .h(gpui_kit::rems(4.25))
+    let pill = || {
+        h_flex()
+            .flex_shrink_0()
+            .gap_1()
+            .px_1p5()
+            .rounded_full()
+            .text_xs()
+    };
+    let tooltip_command = command.command.clone();
+    let card_bg = if theme.is_dark() {
+        theme.muted.opacity(0.5)
+    } else {
+        theme.background
+    };
+    let title = h_flex()
+        .id(format!("inspect-{id}"))
+        .h_full()
+        .flex_1()
+        .min_w_0()
+        .gap_2()
+        .on_click(move |_, _, cx| {
+            let _ = page.update(cx, |page, cx| {
+                page.dispatch(CommandAction::Inspect, &id, cx)
+            });
+        })
+        .child(
+            div()
+                .id("name")
+                .min_w_0()
+                .truncate()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(command.name.clone())
+                // As in the Tauri build, the command shows on hover.
+                .tooltip(move |window, cx| {
+                    let text = tooltip_command.clone();
+                    Tooltip::element(move |_, cx| {
+                        theme::code(cx)
+                            .max_w(gpui_kit::rems(32.))
+                            .max_h(gpui_kit::rems(11.))
+                            .overflow_hidden()
+                            .child(text.clone())
+                    })
+                    .build(window, cx)
+                }),
+        )
+        .when(command.requires_root, |title| {
+            title.child(
+                pill()
+                    .bg(theme.danger.opacity(0.15))
+                    .text_color(theme.danger)
+                    .child(Icon::new(IconName::ShieldAlert).size_3())
+                    .child("SUDO"),
+            )
+        })
+        .when(!command.envs.is_empty(), |title| {
+            title.child(
+                pill()
+                    .border_1()
+                    .border_color(theme.border)
+                    .text_color(theme.muted_foreground)
+                    .child("Env"),
+            )
+        })
+        .when(hint, |title| {
+            title.child(
+                theme::code(cx)
+                    .flex_shrink_0()
+                    .px_1p5()
+                    .rounded_sm()
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.muted)
+                    .text_xs()
+                    .child((index + 1).to_string()),
+            )
+        })
+        .when(running, |title| {
+            title.child(
+                pill()
+                    .bg(theme.success.opacity(0.15))
+                    .text_color(theme.success)
+                    .child(Icon::new(IconName::LoaderCircle).size_3())
+                    .child(Msg::Running.text()),
+            )
+        });
+    let form_button = |key: &str, icon, label: Msg, color, action: fn(String) -> FormAction| {
+        let view = form_view.clone();
+        let id = form_id.clone();
+        theme::icon_button(format!("{key}-{id}"), icon, label.text())
+            .icon(Icon::new(icon).text_color(color))
+            .disabled(running)
+            .on_click(move |_, window, cx| {
+                let _ = view.update(cx, |page, cx| page.form(action(id.clone()), window, cx));
+            })
+    };
+    let actions = h_flex()
+        .flex_shrink_0()
+        .gap_1()
+        .pl_2()
+        .border_l_1()
+        .border_color(theme.border)
+        .child(
+            theme::icon_button(
+                format!("run-{run_id}"),
+                IconName::Play,
+                if running {
+                    Msg::Progress.text()
+                } else {
+                    Msg::RunCommand.text()
+                },
+            )
+            .icon(
+                Icon::new(if running {
+                    IconName::Terminal
+                } else {
+                    IconName::Play
+                })
+                .text_color(theme.success),
+            )
+            .on_click(move |_, _, cx| {
+                let _ = run_view.update(cx, |page, cx| page.dispatch(run_action, &run_id, cx));
+            }),
+        )
+        .when(wide, |actions| {
+            actions
+                .child(form_button(
+                    "edit",
+                    IconName::PencilRuler,
+                    Msg::Edit,
+                    theme.muted_foreground,
+                    FormAction::Edit,
+                ))
+                .child(form_button(
+                    "delete",
+                    IconName::Trash,
+                    Msg::Delete,
+                    theme.danger,
+                    FormAction::Delete,
+                ))
+        })
+        .child(menu);
+    let card = h_flex()
+        .size_full()
         .gap_2()
         .pl_2()
-        .pr_5()
-        .border_b_1()
+        .pr_2()
+        .rounded(theme.radius_lg)
+        .border_1()
         .border_color(theme.border)
-        .when(selected, |row| row.bg(theme.primary.opacity(0.10)))
-        .when(!selected, |row| {
-            row.hover(|s| s.bg(theme.muted.opacity(0.45)))
+        .bg(card_bg)
+        .hover(|s| s.border_color(theme.primary.opacity(0.4)))
+        .when(selected, |card| {
+            card.border_color(theme.primary.opacity(0.6))
         })
+        .when(running, |card| {
+            card.border_color(theme.success.opacity(0.6))
+                .bg(theme.success.opacity(0.05))
+        })
+        .child(handle)
+        .child(title)
+        .child(actions);
+    // Rows share one height in the virtual list; the bottom padding is the gap.
+    div()
+        .id(format!("row-{row_id}"))
+        .relative()
+        .w_full()
+        .h(gpui_kit::rems(3.75))
+        .px_5()
+        .pb_2()
         .when(dragging, |row| row.opacity(0.45))
         .when(can_reorder, |row| {
             row.on_drag_move::<DragCommand>(move |event: &DragMoveEvent<DragCommand>, _, cx| {
@@ -566,127 +738,7 @@ fn row(
                     }),
             )
         })
-        .child(handle)
-        .child(
-            h_flex()
-                .id(format!("inspect-{id}"))
-                .h_full()
-                .flex_1()
-                .min_w_0()
-                .gap_3()
-                .on_click(move |_, _, cx| {
-                    let _ = page.update(cx, |page, cx| {
-                        page.dispatch(CommandAction::Inspect, &id, cx)
-                    });
-                })
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size_8()
-                        .flex_shrink_0()
-                        .rounded_md()
-                        .bg(theme.primary.opacity(0.1))
-                        .text_color(theme.primary)
-                        .map(|badge| {
-                            if hint {
-                                badge.child((index + 1).to_string())
-                            } else {
-                                badge.child(Icon::new(IconName::Terminal).size_4())
-                            }
-                        }),
-                )
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_0p5()
-                        .child(
-                            div()
-                                .truncate()
-                                .min_w_0()
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(command.name.clone()),
-                        )
-                        .child(
-                            theme::code(cx)
-                                .truncate()
-                                .min_w_0()
-                                .text_xs()
-                                .text_color(theme.muted_foreground)
-                                .child(command_preview(&command.command)),
-                        ),
-                ),
-        )
-        .when(command.requires_root, |row| {
-            row.child(
-                h_flex()
-                    .flex_shrink_0()
-                    .gap_1()
-                    .px_1p5()
-                    .py_0p5()
-                    .rounded_sm()
-                    .bg(theme.danger.opacity(0.10))
-                    .text_xs()
-                    .text_color(theme.danger)
-                    .child(Icon::new(IconName::ShieldCheck).size_3())
-                    .child("Sudo"),
-            )
-        })
-        .when(!command.envs.is_empty(), |row| {
-            row.child(
-                div()
-                    .flex_shrink_0()
-                    .px_1p5()
-                    .py_0p5()
-                    .rounded_sm()
-                    .bg(theme.muted)
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(format!("{} {}", command.envs.len(), Msg::Variables.text())),
-            )
-        })
-        .when(running, |row| {
-            row.child(
-                h_flex()
-                    .flex_shrink_0()
-                    .gap_1()
-                    .px_1p5()
-                    .py_0p5()
-                    .rounded_sm()
-                    .bg(theme.primary.opacity(0.10))
-                    .text_xs()
-                    .text_color(theme.primary)
-                    .child(Icon::new(IconName::LoaderCircle).size_3())
-                    .child(Msg::Running.text()),
-            )
-        })
-        .child(
-            h_flex()
-                .flex_shrink_0()
-                .gap_1()
-                .child(
-                    theme::icon_button(
-                        format!("run-{run_id}"),
-                        if running {
-                            IconName::Terminal
-                        } else {
-                            IconName::Play
-                        },
-                        if running {
-                            Msg::Progress.text()
-                        } else {
-                            Msg::RunCommand.text()
-                        },
-                    )
-                    .on_click(move |_, _, cx| {
-                        let _ =
-                            run_view.update(cx, |page, cx| page.dispatch(run_action, &run_id, cx));
-                    }),
-                )
-                .child(menu),
-        )
+        .child(card)
 }
 
 impl Render for CommandPage {
@@ -694,43 +746,28 @@ impl Render for CommandPage {
         if !cx.has_active_drag() {
             self.reorder.clear_drag();
         }
-        let toolbar = shell::toolbar(cx).child(
-            h_flex()
-                .flex_shrink_0()
-                .gap_2()
-                .when(self.error.is_none(), |bar| {
-                    bar.child(
-                        theme::code(cx)
-                            .text_color(cx.theme().muted_foreground)
-                            .child(self.commands.len().to_string()),
-                    )
-                })
-                .child(
-                    theme::icon_button("reload", IconName::RefreshCw, Msg::Reload.text()).on_click(
-                        cx.listener(|page, _, _, cx| {
-                            let fresh = Self::load();
-                            page.reorder.invalidate();
-                            page.commands = fresh.commands;
-                            page.error = fresh.error;
-                            page.scroll = fresh.scroll;
-                            page.selected = None;
-                            cx.notify();
-                        }),
-                    ),
+        let has_list = self.error.is_none() && !self.commands.is_empty();
+        let narrow = window.viewport_size().width < px(520.);
+        let header_actions = h_flex()
+            .gap_1()
+            .child(
+                theme::icon_button("reload", IconName::RefreshCw, Msg::Reload.text())
+                    .on_click(cx.listener(|page, _, _, cx| page.reload(cx))),
+            )
+            // The empty state has its own primary button.
+            .when(has_list, |bar| {
+                bar.child(
+                    Button::new("create")
+                        .small()
+                        .primary()
+                        .icon(Icon::new(IconName::Plus))
+                        .when(!narrow, |button| button.label(Msg::Add.text()))
+                        .accessibility_label(Msg::Add.text())
+                        .on_click(cx.listener(|page, _, window, cx| {
+                            page.form(FormAction::Create, window, cx)
+                        })),
                 )
-                .when(self.error.is_none(), |bar| {
-                    bar.child(
-                        Button::new("create")
-                            .small()
-                            .outline()
-                            .icon(Icon::new(IconName::Plus))
-                            .label(Msg::Add.text())
-                            .on_click(cx.listener(|page, _, window, cx| {
-                                page.form(FormAction::Create, window, cx)
-                            })),
-                    )
-                }),
-        );
+            });
         let error_banner = self.reorder.error.map(|message| {
             let message = message.text();
             h_flex()
@@ -758,7 +795,9 @@ impl Render for CommandPage {
         if initial && window.focused(cx).is_none() && !window.has_active_dialog(cx) {
             focus.focus(window, cx);
         }
-        let frame = shell::frame(window, cx)
+        // The badge gives way to the title in narrow windows.
+        let count = (self.error.is_none() && !narrow).then_some(self.commands.len());
+        let frame = shell::frame(count, header_actions, cx)
             .track_focus(focus)
             .on_modifiers_changed(cx.listener(
                 |page, event: &gpui_kit::ModifiersChangedEvent, _, cx| {
@@ -772,7 +811,6 @@ impl Render for CommandPage {
                 page.digits.release(&event.keystroke.key)
             }))
             .on_key_down(cx.listener(Self::key_down))
-            .child(toolbar)
             .children(error_banner);
         if self.commands.is_empty() {
             let is_error = self.error.is_some();
@@ -792,18 +830,10 @@ impl Render for CommandPage {
                         .outline()
                         .icon(Icon::new(IconName::RefreshCw))
                         .label(Msg::Reload.text())
-                        .on_click(cx.listener(|page, _, _, cx| {
-                            let fresh = Self::load();
-                            page.reorder.invalidate();
-                            page.commands = fresh.commands;
-                            page.error = fresh.error;
-                            page.scroll = fresh.scroll;
-                            page.selected = None;
-                            cx.notify();
-                        }))
+                        .on_click(cx.listener(|page, _, _, cx| page.reload(cx)))
                 } else {
                     Button::new("empty-create")
-                        .outline()
+                        .primary()
                         .icon(Icon::new(IconName::Plus))
                         .label(Msg::Add.text())
                         .on_click(cx.listener(|page, _, window, cx| {
@@ -874,15 +904,6 @@ mod tests {
             requires_root: false,
             envs: Default::default(),
         }
-    }
-
-    #[test]
-    fn command_preview_collapses_whitespace_and_preserves_utf8() {
-        assert_eq!(
-            command_preview("echo 'Dòng 1: tiếng Việt'\n\techo   'Dòng 2'\nprintf 'ok'"),
-            "echo 'Dòng 1: tiếng Việt' echo 'Dòng 2' printf 'ok'"
-        );
-        assert_eq!(command_preview("   \n\t  "), "");
     }
 
     #[test]

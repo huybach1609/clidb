@@ -1,7 +1,7 @@
 mod menu;
 mod single_instance;
 
-use gpui_kit::{App, Div, Window};
+use gpui_kit::{App, IntoElement};
 
 pub use single_instance::{AcquireOutcome, SingleInstance, acquire as acquire_instance};
 
@@ -14,6 +14,6 @@ pub fn sync_menus(cx: &mut App) {
     menu::sync(cx);
 }
 
-pub fn menu_bar(window: &Window, cx: &App) -> Option<Div> {
-    menu::bar(window, cx)
+pub fn menu_button(cx: &App) -> Option<impl IntoElement> {
+    menu::button(cx)
 }
