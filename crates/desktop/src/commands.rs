@@ -1,0 +1,363 @@
+use crate::{APP_ID, shell, theme};
+use clidb_core::{CliCommand, Store};
+use gpui_kit::{
+    Anchor, App, ClipboardItem, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
+    UniformListScrollHandle, WeakEntity, Window,
+    assets::IconName,
+    component::{
+        ActiveTheme as _, Icon, h_flex,
+        menu::{DropdownMenu as _, PopupMenuItem},
+        scroll::ScrollableElement as _,
+    },
+    div,
+    prelude::FluentBuilder as _,
+    uniform_list,
+};
+
+pub(crate) struct CommandPage {
+    commands: Vec<CliCommand>,
+    error: Option<&'static str>,
+    selected: Option<String>,
+    scroll: UniformListScrollHandle,
+}
+
+#[derive(Clone, Copy)]
+enum CommandAction {
+    Inspect,
+    Copy,
+}
+
+fn find<'a>(commands: &'a [CliCommand], id: &str) -> Option<&'a CliCommand> {
+    commands.iter().find(|command| command.id == id)
+}
+
+impl CommandPage {
+    pub(crate) fn load() -> Self {
+        let snapshot = dirs::data_dir()
+            .ok_or("Không tìm thấy thư mục dữ liệu")
+            .and_then(|dir| {
+                Store::new(dir.join(APP_ID))
+                    .snapshot()
+                    .map_err(|_| "Không đọc được data.json")
+            });
+        let (commands, error) = match snapshot {
+            Ok(commands) => (commands, None),
+            Err(message) => (Vec::new(), Some(message)),
+        };
+        Self {
+            commands,
+            error,
+            selected: None,
+            scroll: UniformListScrollHandle::new(),
+        }
+    }
+
+    // Resolve at click time so an old menu can never target a different row after reload.
+    fn dispatch(&mut self, action: CommandAction, id: &str, cx: &mut Context<Self>) {
+        let Some(command) = find(&self.commands, id) else {
+            return;
+        };
+        match action {
+            CommandAction::Inspect => {
+                self.selected = (self.selected.as_deref() != Some(id)).then(|| command.id.clone());
+                cx.notify();
+            }
+            CommandAction::Copy => {
+                cx.write_to_clipboard(ClipboardItem::new_string(command.command.clone()))
+            }
+        }
+    }
+
+    fn list(&self, cx: &Context<Self>) -> Div {
+        let view = cx.weak_entity();
+        let list = uniform_list("commands", self.commands.len(), move |range, _, cx| {
+            let Some(page) = view.upgrade() else {
+                return Vec::new();
+            };
+            let state = page.read(cx);
+            range
+                .filter_map(|i| {
+                    state.commands.get(i).map(|command| {
+                        let selected = state.selected.as_deref() == Some(&command.id);
+                        row(command, selected, view.clone(), cx)
+                    })
+                })
+                .collect()
+        })
+        .size_full()
+        .track_scroll(&self.scroll);
+        shell::content()
+            .relative()
+            .child(list)
+            .vertical_scrollbar(&self.scroll)
+    }
+
+    fn details(&self, command: &CliCommand, cx: &Context<Self>) -> Div {
+        let id = command.id.clone();
+        div()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .max_h(gpui_kit::relative(0.45))
+            .px_5()
+            .py_3()
+            .gap_2()
+            .bg(cx.theme().muted)
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        Icon::new(IconName::Terminal)
+                            .size_4()
+                            .text_color(cx.theme().primary),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(command.name.clone()),
+                    )
+                    .child(
+                        theme::icon_button("copy-code", IconName::Copy, "Sao chép lệnh").on_click(
+                            cx.listener(move |page, _, _, cx| {
+                                page.dispatch(CommandAction::Copy, &id, cx)
+                            }),
+                        ),
+                    )
+                    .child(
+                        theme::icon_button("close-code", IconName::X, "Đóng chi tiết").on_click(
+                            cx.listener(|page, _, _, cx| {
+                                page.selected = None;
+                                cx.notify();
+                            }),
+                        ),
+                    ),
+            )
+            .child(
+                theme::code(cx)
+                    .id(format!("code-{}", command.id))
+                    .min_h_0()
+                    .overflow_scroll()
+                    .child(command.command.clone()),
+            )
+    }
+}
+
+fn row(command: &CliCommand, selected: bool, page: WeakEntity<CommandPage>, cx: &App) -> Div {
+    let id = command.id.clone();
+    let menu_view = page.clone();
+    let menu_id = id.clone();
+    let menu = theme::icon_button(
+        format!("menu-{id}"),
+        IconName::Ellipsis,
+        format!("Thao tác với {}", command.name),
+    )
+    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+        let item = |label: &'static str, icon, action| {
+            let view = menu_view.clone();
+            let id = menu_id.clone();
+            PopupMenuItem::new(label)
+                .icon(Icon::new(icon))
+                .on_click(move |_, _, cx| {
+                    let _ = view.update(cx, |page, cx| page.dispatch(action, &id, cx));
+                })
+        };
+        menu.item(item(
+            if selected {
+                "Ẩn chi tiết"
+            } else {
+                "Xem chi tiết"
+            },
+            IconName::Terminal,
+            CommandAction::Inspect,
+        ))
+        .item(item("Sao chép lệnh", IconName::Copy, CommandAction::Copy))
+        .separator()
+        .item(
+            PopupMenuItem::new("Chạy")
+                .icon(Icon::new(IconName::Play))
+                .disabled(true),
+        )
+        .item(
+            PopupMenuItem::new("Sửa")
+                .icon(Icon::new(IconName::Pencil))
+                .disabled(true),
+        )
+        .item(
+            PopupMenuItem::new("Xóa")
+                .icon(Icon::new(IconName::Trash))
+                .disabled(true),
+        )
+    });
+    let theme = cx.theme();
+    h_flex()
+        .w_full()
+        .h(gpui_kit::rems(3.5))
+        .gap_2()
+        .px_5()
+        .border_b_1()
+        .border_color(theme.border)
+        .when(selected, |row| row.bg(theme.primary.opacity(0.09)))
+        .child(
+            h_flex()
+                .id(format!("inspect-{id}"))
+                .h_full()
+                .flex_1()
+                .min_w_0()
+                .gap_3()
+                .cursor_pointer()
+                .hover(|s| s.text_color(theme.primary))
+                .on_click(move |_, _, cx| {
+                    let _ = page.update(cx, |page, cx| {
+                        page.dispatch(CommandAction::Inspect, &id, cx)
+                    });
+                })
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size_8()
+                        .flex_shrink_0()
+                        .rounded_md()
+                        .bg(theme.primary.opacity(0.1))
+                        .text_color(theme.primary)
+                        .child(Icon::new(IconName::Terminal).size_4()),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .min_w_0()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(command.name.clone()),
+                ),
+        )
+        .when(command.requires_root, |row| {
+            row.child(
+                h_flex()
+                    .gap_1()
+                    .text_xs()
+                    .text_color(theme.danger)
+                    .child(Icon::new(IconName::ShieldCheck).size_3())
+                    .child("Sudo"),
+            )
+        })
+        .when(!command.envs.is_empty(), |row| {
+            row.child(
+                div()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(format!("{} biến", command.envs.len())),
+            )
+        })
+        .child(menu)
+}
+
+impl Render for CommandPage {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let toolbar = shell::toolbar(cx).child(
+            h_flex()
+                .gap_3()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child("Chỉ đọc"),
+                )
+                .when(self.error.is_none(), |bar| {
+                    bar.child(
+                        theme::code(cx)
+                            .text_color(cx.theme().muted_foreground)
+                            .child(self.commands.len().to_string()),
+                    )
+                })
+                .child(
+                    theme::icon_button("reload", IconName::RefreshCw, "Tải lại danh sách")
+                        .on_click(cx.listener(|page, _, _, cx| {
+                            *page = Self::load();
+                            cx.notify();
+                        })),
+                ),
+        );
+        let frame = shell::frame(cx).child(toolbar);
+        if self.commands.is_empty() {
+            return frame.child(
+                shell::content()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .p_4()
+                    .child(
+                        Icon::new(if self.error.is_some() {
+                            IconName::FileCode
+                        } else {
+                            IconName::SquareTerminal
+                        })
+                        .size_8()
+                        .text_color(cx.theme().primary),
+                    )
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.error.unwrap_or("Chưa có lệnh nào")),
+                    )
+                    .child(
+                        div()
+                            .text_color(cx.theme().muted_foreground)
+                            .text_sm()
+                            .child(if self.error.is_some() {
+                                "Kiểm tra tệp dữ liệu rồi tải lại."
+                            } else {
+                                "Thêm lệnh trong bản Tauri rồi tải lại."
+                            }),
+                    ),
+            );
+        }
+        let selected = self
+            .selected
+            .as_deref()
+            .and_then(|id| find(&self.commands, id));
+        frame
+            .child(self.list(cx))
+            .when_some(selected, |frame, command| {
+                frame.child(self.details(command, cx))
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample(i: usize) -> CliCommand {
+        CliCommand {
+            id: format!("id-{i}"),
+            name: "Kiểm tra dịch vụ".into(),
+            command: format!("echo {i}"),
+            requires_root: false,
+            envs: Default::default(),
+        }
+    }
+
+    #[test]
+    fn same_name_and_reorder_never_change_a_menu_target() {
+        let mut commands = vec![sample(0), sample(1)];
+        let menu_id = commands[1].id.clone();
+        commands.reverse();
+        assert_eq!(find(&commands, &menu_id).unwrap().command, "echo 1");
+        commands.remove(0);
+        assert!(find(&commands, &menu_id).is_none());
+    }
+
+    #[test]
+    fn empty_and_large_snapshots_resolve_by_id() {
+        assert!(find(&[], "id-0").is_none());
+        let commands: Vec<_> = (0..1000).map(sample).collect();
+        assert_eq!(find(&commands, "id-999").unwrap().command, "echo 999");
+    }
+}
