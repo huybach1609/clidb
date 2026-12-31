@@ -2,6 +2,7 @@ mod output;
 mod reorder;
 use crate::{APP_ID, shell, theme};
 use clidb_core::{CliCommand, Store};
+use clidb_gpui::i18n::Msg;
 use clidb_gpui::{
     command_delete_dialog::open_delete,
     command_form_view::{CommandOutcome, open_create, open_edit},
@@ -31,7 +32,7 @@ pub(crate) struct CommandPage {
     output: output::Output,
     reorder: ReorderState,
     commands: Vec<CliCommand>,
-    error: Option<&'static str>,
+    error: Option<Msg>,
     selected: Option<String>,
     scroll: UniformListScrollHandle,
 }
@@ -50,13 +51,11 @@ fn find<'a>(commands: &'a [CliCommand], id: &str) -> Option<&'a CliCommand> {
 
 impl CommandPage {
     pub(crate) fn load() -> Self {
-        let snapshot = dirs::data_dir()
-            .ok_or("Không tìm thấy thư mục dữ liệu")
-            .and_then(|dir| {
-                Store::new(dir.join(APP_ID))
-                    .snapshot()
-                    .map_err(|_| "Không đọc được data.json")
-            });
+        let snapshot = dirs::data_dir().ok_or(Msg::DataDir).and_then(|dir| {
+            Store::new(dir.join(APP_ID))
+                .snapshot()
+                .map_err(|_| Msg::ReadData)
+        });
         let (commands, error) = match snapshot {
             Ok(commands) => (commands, None),
             Err(message) => (Vec::new(), Some(message)),
@@ -160,19 +159,18 @@ impl CommandPage {
                             .child(command.name.clone()),
                     )
                     .child(
-                        theme::icon_button("copy-code", IconName::Copy, "Sao chép lệnh").on_click(
+                        theme::icon_button("copy-code", IconName::Copy, Msg::Copy.text()).on_click(
                             cx.listener(move |page, _, _, cx| {
                                 page.dispatch(CommandAction::Copy, &id, cx)
                             }),
                         ),
                     )
                     .child(
-                        theme::icon_button("close-code", IconName::X, "Đóng chi tiết").on_click(
-                            cx.listener(|page, _, _, cx| {
+                        theme::icon_button("close-code", IconName::X, Msg::CloseDetails.text())
+                            .on_click(cx.listener(|page, _, _, cx| {
                                 page.selected = None;
                                 cx.notify();
-                            }),
-                        ),
+                            })),
                     ),
             )
             .child(
@@ -251,7 +249,7 @@ impl CommandPage {
                 self.output.forget(&id);
             }
             CommandOutcome::Recovered { snapshot, .. } => {
-                self.error = snapshot.is_err().then_some("Không đọc được data.json");
+                self.error = snapshot.is_err().then_some(Msg::ReadData);
                 self.commands = snapshot.unwrap_or_default();
                 self.selected = None;
                 self.scroll = UniformListScrollHandle::new();
@@ -325,7 +323,7 @@ fn row(
     let menu = theme::icon_button(
         format!("menu-{id}"),
         IconName::Ellipsis,
-        format!("Thao tác với {}", command.name),
+        format!("{} {}", Msg::Actions.text(), command.name),
     )
     .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
         let item = |label: &'static str, icon, action| {
@@ -363,23 +361,23 @@ fn row(
         };
         menu.item(item(
             if selected {
-                "Ẩn chi tiết"
+                Msg::Hide.text()
             } else {
-                "Xem chi tiết"
+                Msg::Show.text()
             },
             IconName::Terminal,
             CommandAction::Inspect,
         ))
-        .item(item("Sao chép lệnh", IconName::Copy, CommandAction::Copy))
+        .item(item(Msg::Copy.text(), IconName::Copy, CommandAction::Copy))
         .separator()
         .item(step_item(
-            "Di chuyển lên",
+            Msg::Up.text(),
             IconName::ArrowUp,
             -1,
             index == 0 || !can_reorder,
         ))
         .item(step_item(
-            "Di chuyển xuống",
+            Msg::Down.text(),
             IconName::ArrowDown,
             1,
             index + 1 >= total || !can_reorder,
@@ -387,18 +385,26 @@ fn row(
         .separator()
         .item(item(
             if running {
-                "Xem tiến trình"
+                Msg::Progress.text()
             } else {
-                "Chạy"
+                Msg::Run.text()
             },
             IconName::Play,
             run_action,
         ))
         .when(has_output && !running, |menu| {
-            menu.item(item("Xem kết quả", IconName::Terminal, CommandAction::Show))
+            menu.item(item(
+                Msg::Output.text(),
+                IconName::Terminal,
+                CommandAction::Show,
+            ))
         })
-        .item(form_item("Sửa", IconName::Pencil, FormAction::Edit))
-        .item(form_item("Xóa", IconName::Trash, FormAction::Delete).danger())
+        .item(form_item(
+            Msg::Edit.text(),
+            IconName::Pencil,
+            FormAction::Edit,
+        ))
+        .item(form_item(Msg::Delete.text(), IconName::Trash, FormAction::Delete).danger())
     });
     let theme = cx.theme();
     let indicator_color = theme.primary;
@@ -551,11 +557,16 @@ fn row(
                 div()
                     .text_xs()
                     .text_color(theme.muted_foreground)
-                    .child(format!("{} biến", command.envs.len())),
+                    .child(format!("{} {}", command.envs.len(), Msg::Variables.text())),
             )
         })
         .when(running, |row| {
-            row.child(div().text_xs().text_color(theme.primary).child("Đang chạy"))
+            row.child(
+                div()
+                    .text_xs()
+                    .text_color(theme.primary)
+                    .child(Msg::Running.text()),
+            )
         })
         .child(
             theme::icon_button(
@@ -566,9 +577,9 @@ fn row(
                     IconName::Play
                 },
                 if running {
-                    "Xem tiến trình"
+                    Msg::Progress.text()
                 } else {
-                    "Chạy lệnh"
+                    Msg::RunCommand.text()
                 },
             )
             .on_click(move |_, _, cx| {
@@ -594,8 +605,8 @@ impl Render for CommandPage {
                     )
                 })
                 .child(
-                    theme::icon_button("reload", IconName::RefreshCw, "Tải lại danh sách")
-                        .on_click(cx.listener(|page, _, _, cx| {
+                    theme::icon_button("reload", IconName::RefreshCw, Msg::Reload.text()).on_click(
+                        cx.listener(|page, _, _, cx| {
                             let fresh = Self::load();
                             page.reorder.invalidate();
                             page.commands = fresh.commands;
@@ -603,7 +614,8 @@ impl Render for CommandPage {
                             page.scroll = fresh.scroll;
                             page.selected = None;
                             cx.notify();
-                        })),
+                        }),
+                    ),
                 )
                 .when(self.error.is_none(), |bar| {
                     bar.child(
@@ -611,7 +623,7 @@ impl Render for CommandPage {
                             .small()
                             .primary()
                             .icon(Icon::new(IconName::Plus))
-                            .label("Thêm lệnh")
+                            .label(Msg::Add.text())
                             .on_click(cx.listener(|page, _, window, cx| {
                                 page.form(FormAction::Create, window, cx)
                             })),
@@ -619,6 +631,15 @@ impl Render for CommandPage {
                 }),
         );
         let error_banner = self.reorder.error.map(|message| {
+            // The reorder module currently returns Vietnamese messages.
+            let message = match message {
+                "Không tìm thấy thư mục dữ liệu." => Msg::DataDir,
+                "Không tạo được thư mục lưu trữ." => Msg::CreateDir,
+                "Không đọc được file dữ liệu." => Msg::ReadFile,
+                "Không đọc được data.json." => Msg::ReadData,
+                _ => Msg::Reorder,
+            }
+            .text();
             h_flex()
                 .flex_shrink_0()
                 .gap_2()
@@ -632,7 +653,7 @@ impl Render for CommandPage {
                 .child(Icon::new(IconName::CircleAlert).size_4())
                 .child(div().flex_1().min_w_0().child(message))
                 .child(
-                    theme::icon_button("dismiss-reorder-error", IconName::X, "Đóng thông báo lỗi")
+                    theme::icon_button("dismiss-reorder-error", IconName::X, Msg::Dismiss.text())
                         .on_click(cx.listener(|page, _, _, cx| {
                             page.reorder.dismiss_error();
                             cx.notify();
@@ -669,16 +690,16 @@ impl Render for CommandPage {
                         .child(
                             div()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child(self.error.unwrap_or("Chưa có lệnh nào")),
+                                .child(self.error.unwrap_or(Msg::Empty).text()),
                         )
                         .child(
                             div()
                                 .text_color(cx.theme().muted_foreground)
                                 .text_sm()
                                 .child(if self.error.is_some() {
-                                    "Kiểm tra tệp dữ liệu rồi tải lại."
+                                    Msg::CheckFile.text()
                                 } else {
-                                    "Chọn “Thêm lệnh” để tạo lệnh đầu tiên."
+                                    Msg::First.text()
                                 }),
                         ),
                 )
