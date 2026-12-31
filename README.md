@@ -72,7 +72,10 @@ The Rust workspace contains `clidb-core` and `clidb-gpui`. The Tauri app
 still builds separately in `src-tauri` and uses the same core. The GPUI
 preview lists saved commands in storage order. Select a row to inspect its
 command or use the menu to copy it. Reload to see changes from Tauri.
-The preview cannot edit or execute commands yet.
+Use Play to execute a trusted command. Closing the output panel leaves the
+process running. Reopen it from the row menu. The panel retains the last
+1,000 lines and Copy includes the full text of visually truncated lines.
+Editing still requires Tauri.
 
 Use Rust 1.101.0 for GPUI Kit 1.2.0 and GPUI 0.3.0. Rust 1.97.1 fails
 to compile the GPUI macros. These commands keep your default toolchain

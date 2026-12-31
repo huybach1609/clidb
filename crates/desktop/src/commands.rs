@@ -1,5 +1,7 @@
+mod output;
 use crate::{APP_ID, shell, theme};
 use clidb_core::{CliCommand, Store};
+use clidb_gpui::execution::Status;
 use gpui_kit::{
     Anchor, App, ClipboardItem, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
@@ -16,6 +18,7 @@ use gpui_kit::{
 };
 
 pub(crate) struct CommandPage {
+    output: output::Output,
     commands: Vec<CliCommand>,
     error: Option<&'static str>,
     selected: Option<String>,
@@ -24,6 +27,8 @@ pub(crate) struct CommandPage {
 
 #[derive(Clone, Copy)]
 enum CommandAction {
+    Run,
+    Show,
     Inspect,
     Copy,
 }
@@ -46,6 +51,7 @@ impl CommandPage {
             Err(message) => (Vec::new(), Some(message)),
         };
         Self {
+            output: Default::default(),
             commands,
             error,
             selected: None,
@@ -59,7 +65,13 @@ impl CommandPage {
             return;
         };
         match action {
+            CommandAction::Run | CommandAction::Show => {
+                self.selected = None;
+                self.output
+                    .open(command, matches!(action, CommandAction::Run), cx);
+            }
             CommandAction::Inspect => {
+                self.output.active = None;
                 self.selected = (self.selected.as_deref() != Some(id)).then(|| command.id.clone());
                 cx.notify();
             }
@@ -80,7 +92,13 @@ impl CommandPage {
                 .filter_map(|i| {
                     state.commands.get(i).map(|command| {
                         let selected = state.selected.as_deref() == Some(&command.id);
-                        row(command, selected, view.clone(), cx)
+                        row(
+                            command,
+                            selected,
+                            state.output.status(&command.id),
+                            view.clone(),
+                            cx,
+                        )
                     })
                 })
                 .collect()
@@ -148,8 +166,23 @@ impl CommandPage {
     }
 }
 
-fn row(command: &CliCommand, selected: bool, page: WeakEntity<CommandPage>, cx: &App) -> Div {
+fn row(
+    command: &CliCommand,
+    selected: bool,
+    status: Option<&Status>,
+    page: WeakEntity<CommandPage>,
+    cx: &App,
+) -> Div {
     let id = command.id.clone();
+    let running = matches!(status, Some(Status::Running));
+    let run_action = if running {
+        CommandAction::Show
+    } else {
+        CommandAction::Run
+    };
+    let has_output = status.is_some();
+    let run_view = page.clone();
+    let run_id = id.clone();
     let menu_view = page.clone();
     let menu_id = id.clone();
     let menu = theme::icon_button(
@@ -178,11 +211,18 @@ fn row(command: &CliCommand, selected: bool, page: WeakEntity<CommandPage>, cx: 
         ))
         .item(item("Sao chép lệnh", IconName::Copy, CommandAction::Copy))
         .separator()
-        .item(
-            PopupMenuItem::new("Chạy")
-                .icon(Icon::new(IconName::Play))
-                .disabled(true),
-        )
+        .item(item(
+            if running {
+                "Xem tiến trình"
+            } else {
+                "Chạy"
+            },
+            IconName::Play,
+            run_action,
+        ))
+        .when(has_output && !running, |menu| {
+            menu.item(item("Xem kết quả", IconName::Terminal, CommandAction::Show))
+        })
         .item(
             PopupMenuItem::new("Sửa")
                 .icon(Icon::new(IconName::Pencil))
@@ -255,6 +295,27 @@ fn row(command: &CliCommand, selected: bool, page: WeakEntity<CommandPage>, cx: 
                     .child(format!("{} biến", command.envs.len())),
             )
         })
+        .when(running, |row| {
+            row.child(div().text_xs().text_color(theme.primary).child("Đang chạy"))
+        })
+        .child(
+            theme::icon_button(
+                format!("run-{run_id}"),
+                if running {
+                    IconName::Terminal
+                } else {
+                    IconName::Play
+                },
+                if running {
+                    "Xem tiến trình"
+                } else {
+                    "Chạy lệnh"
+                },
+            )
+            .on_click(move |_, _, cx| {
+                let _ = run_view.update(cx, |page, cx| page.dispatch(run_action, &run_id, cx));
+            }),
+        )
         .child(menu)
 }
 
@@ -263,12 +324,6 @@ impl Render for CommandPage {
         let toolbar = shell::toolbar(cx).child(
             h_flex()
                 .gap_3()
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child("Chỉ đọc"),
-                )
                 .when(self.error.is_none(), |bar| {
                     bar.child(
                         theme::code(cx)
@@ -279,44 +334,50 @@ impl Render for CommandPage {
                 .child(
                     theme::icon_button("reload", IconName::RefreshCw, "Tải lại danh sách")
                         .on_click(cx.listener(|page, _, _, cx| {
-                            *page = Self::load();
+                            let fresh = Self::load();
+                            page.commands = fresh.commands;
+                            page.error = fresh.error;
+                            page.scroll = fresh.scroll;
+                            page.selected = None;
                             cx.notify();
                         })),
                 ),
         );
         let frame = shell::frame(cx).child(toolbar);
         if self.commands.is_empty() {
-            return frame.child(
-                shell::content()
-                    .items_center()
-                    .justify_center()
-                    .gap_2()
-                    .p_4()
-                    .child(
-                        Icon::new(if self.error.is_some() {
-                            IconName::FileCode
-                        } else {
-                            IconName::SquareTerminal
-                        })
-                        .size_8()
-                        .text_color(cx.theme().primary),
-                    )
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.error.unwrap_or("Chưa có lệnh nào")),
-                    )
-                    .child(
-                        div()
-                            .text_color(cx.theme().muted_foreground)
-                            .text_sm()
-                            .child(if self.error.is_some() {
-                                "Kiểm tra tệp dữ liệu rồi tải lại."
+            return frame
+                .child(
+                    shell::content()
+                        .items_center()
+                        .justify_center()
+                        .gap_2()
+                        .p_4()
+                        .child(
+                            Icon::new(if self.error.is_some() {
+                                IconName::FileCode
                             } else {
-                                "Thêm lệnh trong bản Tauri rồi tải lại."
-                            }),
-                    ),
-            );
+                                IconName::SquareTerminal
+                            })
+                            .size_8()
+                            .text_color(cx.theme().primary),
+                        )
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(self.error.unwrap_or("Chưa có lệnh nào")),
+                        )
+                        .child(
+                            div()
+                                .text_color(cx.theme().muted_foreground)
+                                .text_sm()
+                                .child(if self.error.is_some() {
+                                    "Kiểm tra tệp dữ liệu rồi tải lại."
+                                } else {
+                                    "Thêm lệnh trong bản Tauri rồi tải lại."
+                                }),
+                        ),
+                )
+                .children(self.output.panel(cx));
         }
         let selected = self
             .selected
@@ -324,6 +385,7 @@ impl Render for CommandPage {
             .and_then(|id| find(&self.commands, id));
         frame
             .child(self.list(cx))
+            .children(self.output.panel(cx))
             .when_some(selected, |frame, command| {
                 frame.child(self.details(command, cx))
             })
