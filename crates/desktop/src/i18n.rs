@@ -5,7 +5,7 @@ pub fn english() -> bool {
     &*locale() == "en"
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Msg {
     SavedCommands,
     UseLight,

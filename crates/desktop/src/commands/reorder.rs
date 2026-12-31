@@ -1,4 +1,5 @@
 use clidb_core::{CliCommand, CommandError, Store};
+use clidb_gpui::i18n::Msg;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, FontWeight, IntoElement, ParentElement as _, Render,
     Styled as _, Window,
@@ -73,7 +74,7 @@ pub(super) struct ReorderState {
     dragging_id: Option<String>,
     drop_target: Option<DropTarget>,
     pub(super) saving: bool,
-    pub(super) error: Option<&'static str>,
+    pub(super) error: Option<Msg>,
     generation: u64,
 }
 
@@ -146,7 +147,7 @@ impl ReorderState {
         self.clear_drag();
     }
 
-    pub(super) fn finish_save(&mut self, generation: u64, error: Option<&'static str>) -> bool {
+    pub(super) fn finish_save(&mut self, generation: u64, error: Option<Msg>) -> bool {
         if self.generation != generation {
             return false;
         }
@@ -205,16 +206,13 @@ pub(super) enum PersistOutcome {
         snapshot: Result<Vec<CliCommand>, CommandError>,
     },
     Failed {
-        message: &'static str,
+        message: Msg,
         snapshot: Option<Vec<CliCommand>>,
     },
 }
 
 pub(super) fn recovery_notice(backup: &Path) -> String {
-    format!(
-        "Không lưu thay đổi vì data.json bị lỗi. Đã đặt lại danh sách. Bản sao lưu nằm tại {}",
-        backup.display()
-    )
+    format!("{} {}", Msg::Recovered.text(), backup.display())
 }
 
 pub(super) fn persist_order(store: &Store, ordered_ids: &[String]) -> PersistOutcome {
@@ -229,10 +227,10 @@ pub(super) fn persist_order(store: &Store, ordered_ids: &[String]) -> PersistOut
         },
         Err(err) => {
             let message = match err.message_key.as_str() {
-                "errors.saveCli.createDir" => "Không tạo được thư mục lưu trữ.",
-                "errors.saveCli.readFile" => "Không đọc được file dữ liệu.",
-                "errors.saveCli.deserialize" => "Không đọc được data.json.",
-                _ => "Không lưu được thứ tự lệnh. Đã khôi phục thứ tự trước đó.",
+                "errors.saveCli.createDir" => Msg::CreateDir,
+                "errors.saveCli.readFile" => Msg::ReadFile,
+                "errors.saveCli.deserialize" => Msg::ReadData,
+                _ => Msg::Reorder,
             };
             PersistOutcome::Failed {
                 message,
@@ -375,7 +373,7 @@ mod tests {
             else {
                 panic!("expected persist failure for read-only directory");
             };
-            assert!(!message.is_empty());
+            assert!(matches!(message, Msg::Reorder));
             let rolled_back = snapshot.unwrap_or_else(|| initial.clone());
             assert_eq!(ids(&rolled_back), vec!["id-1", "id-2", "id-3"]);
 
@@ -393,7 +391,7 @@ mod tests {
         else {
             panic!("expected persist failure when clidb is not a directory");
         };
-        assert!(!message.is_empty());
+        assert!(matches!(message, Msg::ReadFile));
         assert!(snapshot.is_none());
 
         // Stale save generation should be ignored after reload invalidation.
@@ -402,7 +400,7 @@ mod tests {
         assert!(state.saving);
         state.invalidate();
         assert!(!state.saving);
-        assert!(!state.finish_save(gen1, Some("stale")));
+        assert!(!state.finish_save(gen1, Some(Msg::Reorder)));
         assert!(state.error.is_none());
 
         fs::remove_dir_all(&dir).unwrap();
@@ -454,9 +452,18 @@ mod tests {
                 assert_eq!(backup, expected_backup);
                 assert_eq!(fs::read_to_string(&backup).unwrap(), "invalid");
                 assert!(commands.is_empty());
-                let notice = recovery_notice(&backup);
-                assert!(notice.contains(&backup.display().to_string()));
-                assert!(notice.contains("data.json bị lỗi"));
+                use gpui_kit::component::{locale, set_locale};
+                let previous = locale().to_string();
+                set_locale("en");
+                let english = recovery_notice(&backup);
+                set_locale("vi");
+                let vietnamese = recovery_notice(&backup);
+                set_locale(&previous);
+                assert!(english.contains("data.json was corrupt"));
+                assert!(vietnamese.contains("data.json bị lỗi"));
+                for notice in [english, vietnamese] {
+                    assert!(notice.ends_with(&backup.display().to_string()));
+                }
             }
             other => panic!("expected recovery outcome, got {other:?}"),
         }

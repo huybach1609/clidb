@@ -200,7 +200,7 @@ impl CommandPage {
             return;
         }
         let Some(dir) = dirs::data_dir() else {
-            self.reorder.error = Some("Không tìm thấy thư mục dữ liệu.");
+            self.reorder.error = Some(Msg::DataDir);
             self.reorder.clear_drag();
             cx.notify();
             return;
@@ -243,9 +243,9 @@ impl CommandPage {
                     if let Some(message) = notice {
                         window.open_alert_dialog(cx, move |dialog, _, _| {
                             dialog
-                                .title("Đã sao lưu dữ liệu bị lỗi")
+                                .title(Msg::Backup.text())
                                 .description(message.clone())
-                                .ok_text("Đóng")
+                                .ok_text(Msg::Close.text())
                                 .centered()
                         });
                     }
@@ -657,15 +657,7 @@ impl Render for CommandPage {
                 }),
         );
         let error_banner = self.reorder.error.map(|message| {
-            // The reorder module currently returns Vietnamese messages.
-            let message = match message {
-                "Không tìm thấy thư mục dữ liệu." => Msg::DataDir,
-                "Không tạo được thư mục lưu trữ." => Msg::CreateDir,
-                "Không đọc được file dữ liệu." => Msg::ReadFile,
-                "Không đọc được data.json." => Msg::ReadData,
-                _ => Msg::Reorder,
-            }
-            .text();
+            let message = message.text();
             h_flex()
                 .flex_shrink_0()
                 .gap_2()
