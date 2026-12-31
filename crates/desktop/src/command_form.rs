@@ -8,6 +8,7 @@ pub struct EnvRow {
     pub value: String,
 }
 
+#[derive(Clone)]
 pub struct CommandDraft {
     id: String,
     pub name: String,
@@ -57,17 +58,17 @@ impl CommandDraft {
         }
     }
 
-    pub fn to_command(&self) -> Result<CliCommand, FormError> {
+    pub(super) fn errors(&self) -> Vec<FormError> {
+        let mut errors = Vec::new();
         if self.id.trim().is_empty() {
-            return Err(FormError::MissingId);
+            errors.push(FormError::MissingId);
         }
         if self.name.trim().is_empty() {
-            return Err(FormError::NameRequired);
+            errors.push(FormError::NameRequired);
         }
         if self.command.trim().is_empty() {
-            return Err(FormError::CommandRequired);
+            errors.push(FormError::CommandRequired);
         }
-        let mut envs = HashMap::new();
         for (index, entry) in self.envs.iter().enumerate() {
             let row = index + 1;
             let key = entry.key.trim();
@@ -78,13 +79,25 @@ impl CommandDraft {
                 || key.starts_with(|c: char| c.is_ascii_digit())
                 || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
             {
-                return Err(FormError::InvalidKey { row });
+                errors.push(FormError::InvalidKey { row });
+            } else if matches!(key, "PATH" | "HOME" | "USER" | "PWD" | "SHELL") {
+                errors.push(FormError::RestrictedKey { row });
             }
-            if matches!(key, "PATH" | "HOME" | "USER" | "PWD" | "SHELL") {
-                return Err(FormError::RestrictedKey { row });
+        }
+        errors
+    }
+
+    pub fn to_command(&self) -> Result<CliCommand, FormError> {
+        if let Some(error) = self.errors().into_iter().next() {
+            return Err(error);
+        }
+        // As in CommandFormModal, the last occurrence wins.
+        let mut envs = HashMap::new();
+        for entry in &self.envs {
+            let key = entry.key.trim();
+            if !key.is_empty() {
+                envs.insert(key.to_owned(), entry.value.clone());
             }
-            // Like CommandFormModal, the last occurrence wins.
-            envs.insert(key.to_owned(), entry.value.clone());
         }
         Ok(CliCommand {
             id: self.id.clone(),
