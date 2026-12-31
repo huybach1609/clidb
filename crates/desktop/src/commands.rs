@@ -9,10 +9,7 @@ use clidb_gpui::{
     command_form_view::{CommandOutcome, open_create, open_edit},
     execution::Status,
 };
-use gpui_kit::component::{
-    Sizable as _,
-    button::{Button, ButtonVariants as _},
-};
+use gpui_kit::component::{Sizable as _, button::Button};
 use gpui_kit::{
     Anchor, App, ClipboardItem, Context, Div, DragMoveEvent, FontWeight, InteractiveElement as _,
     IntoElement, KeyDownEvent, ParentElement as _, Render, Stateful,
@@ -401,7 +398,7 @@ fn row(
                     });
                 })
         };
-        let form_item = |label: &'static str, icon, action: fn(String) -> FormAction| {
+        let form_item = |label: String, icon, action: fn(String) -> FormAction| {
             let view = menu_view.clone();
             let id = menu_id.clone();
             PopupMenuItem::new(label)
@@ -452,11 +449,18 @@ fn row(
             ))
         })
         .item(form_item(
-            Msg::Edit.text(),
+            format!("{}…", Msg::Edit.text()),
             IconName::Pencil,
             FormAction::Edit,
         ))
-        .item(form_item(Msg::Delete.text(), IconName::Trash, FormAction::Delete).danger())
+        .item(
+            form_item(
+                format!("{}…", Msg::Delete.text()),
+                IconName::Trash,
+                FormAction::Delete,
+            )
+            .danger(),
+        )
     });
     let theme = cx.theme();
     let indicator_color = theme.primary;
@@ -659,24 +663,30 @@ fn row(
             )
         })
         .child(
-            theme::icon_button(
-                format!("run-{run_id}"),
-                if running {
-                    IconName::Terminal
-                } else {
-                    IconName::Play
-                },
-                if running {
-                    Msg::Progress.text()
-                } else {
-                    Msg::RunCommand.text()
-                },
-            )
-            .on_click(move |_, _, cx| {
-                let _ = run_view.update(cx, |page, cx| page.dispatch(run_action, &run_id, cx));
-            }),
+            h_flex()
+                .flex_shrink_0()
+                .gap_1()
+                .child(
+                    theme::icon_button(
+                        format!("run-{run_id}"),
+                        if running {
+                            IconName::Terminal
+                        } else {
+                            IconName::Play
+                        },
+                        if running {
+                            Msg::Progress.text()
+                        } else {
+                            Msg::RunCommand.text()
+                        },
+                    )
+                    .on_click(move |_, _, cx| {
+                        let _ =
+                            run_view.update(cx, |page, cx| page.dispatch(run_action, &run_id, cx));
+                    }),
+                )
+                .child(menu),
         )
-        .child(menu)
 }
 
 impl Render for CommandPage {
@@ -686,7 +696,8 @@ impl Render for CommandPage {
         }
         let toolbar = shell::toolbar(cx).child(
             h_flex()
-                .gap_3()
+                .flex_shrink_0()
+                .gap_2()
                 .when(self.error.is_none(), |bar| {
                     bar.child(
                         theme::code(cx)
@@ -711,7 +722,7 @@ impl Render for CommandPage {
                     bar.child(
                         Button::new("create")
                             .small()
-                            .primary()
+                            .outline()
                             .icon(Icon::new(IconName::Plus))
                             .label(Msg::Add.text())
                             .on_click(cx.listener(|page, _, window, cx| {

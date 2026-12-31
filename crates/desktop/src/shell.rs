@@ -67,6 +67,9 @@ pub fn toolbar(cx: &App) -> Div {
         .border_color(cx.theme().border)
         .child(
             div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
                 .text_lg()
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(Msg::SavedCommands.text()),
