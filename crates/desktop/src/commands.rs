@@ -22,6 +22,7 @@ use gpui_kit::{
         ActiveTheme as _, Icon, WindowExt as _, h_flex,
         menu::{DropdownMenu as _, PopupMenuItem},
         scroll::ScrollableElement as _,
+        v_flex,
     },
     div,
     prelude::FluentBuilder as _,
@@ -50,6 +51,10 @@ enum CommandAction {
 
 fn find<'a>(commands: &'a [CliCommand], id: &str) -> Option<&'a CliCommand> {
     commands.iter().find(|command| command.id == id)
+}
+
+fn command_preview(command: &str) -> String {
+    command.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 impl CommandPage {
@@ -487,13 +492,16 @@ fn row(
         .id(format!("row-{id}"))
         .relative()
         .w_full()
-        .h(gpui_kit::rems(3.5))
+        .h(gpui_kit::rems(4.25))
         .gap_2()
         .pl_2()
         .pr_5()
         .border_b_1()
         .border_color(theme.border)
-        .when(selected, |row| row.bg(theme.primary.opacity(0.09)))
+        .when(selected, |row| row.bg(theme.primary.opacity(0.10)))
+        .when(!selected, |row| {
+            row.hover(|s| s.bg(theme.muted.opacity(0.45)))
+        })
         .when(dragging, |row| row.opacity(0.45))
         .when(can_reorder, |row| {
             row.on_drag_move::<DragCommand>(move |event: &DragMoveEvent<DragCommand>, _, cx| {
@@ -562,8 +570,6 @@ fn row(
                 .flex_1()
                 .min_w_0()
                 .gap_3()
-                .cursor_pointer()
-                .hover(|s| s.text_color(theme.primary))
                 .on_click(move |_, _, cx| {
                     let _ = page.update(cx, |page, cx| {
                         page.dispatch(CommandAction::Inspect, &id, cx)
@@ -588,17 +594,36 @@ fn row(
                         }),
                 )
                 .child(
-                    div()
-                        .truncate()
+                    v_flex()
+                        .flex_1()
                         .min_w_0()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(command.name.clone()),
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .truncate()
+                                .min_w_0()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(command.name.clone()),
+                        )
+                        .child(
+                            theme::code(cx)
+                                .truncate()
+                                .min_w_0()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child(command_preview(&command.command)),
+                        ),
                 ),
         )
         .when(command.requires_root, |row| {
             row.child(
                 h_flex()
+                    .flex_shrink_0()
                     .gap_1()
+                    .px_1p5()
+                    .py_0p5()
+                    .rounded_sm()
+                    .bg(theme.danger.opacity(0.10))
                     .text_xs()
                     .text_color(theme.danger)
                     .child(Icon::new(IconName::ShieldCheck).size_3())
@@ -608,6 +633,11 @@ fn row(
         .when(!command.envs.is_empty(), |row| {
             row.child(
                 div()
+                    .flex_shrink_0()
+                    .px_1p5()
+                    .py_0p5()
+                    .rounded_sm()
+                    .bg(theme.muted)
                     .text_xs()
                     .text_color(theme.muted_foreground)
                     .child(format!("{} {}", command.envs.len(), Msg::Variables.text())),
@@ -615,9 +645,16 @@ fn row(
         })
         .when(running, |row| {
             row.child(
-                div()
+                h_flex()
+                    .flex_shrink_0()
+                    .gap_1()
+                    .px_1p5()
+                    .py_0p5()
+                    .rounded_sm()
+                    .bg(theme.primary.opacity(0.10))
                     .text_xs()
                     .text_color(theme.primary)
+                    .child(Icon::new(IconName::LoaderCircle).size_3())
                     .child(Msg::Running.text()),
             )
         })
@@ -786,6 +823,15 @@ mod tests {
             requires_root: false,
             envs: Default::default(),
         }
+    }
+
+    #[test]
+    fn command_preview_collapses_whitespace_and_preserves_utf8() {
+        assert_eq!(
+            command_preview("echo 'Dòng 1: tiếng Việt'\n\techo   'Dòng 2'\nprintf 'ok'"),
+            "echo 'Dòng 1: tiếng Việt' echo 'Dòng 2' printf 'ok'"
+        );
+        assert_eq!(command_preview("   \n\t  "), "");
     }
 
     #[test]
