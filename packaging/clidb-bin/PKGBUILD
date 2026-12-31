@@ -1,4 +1,6 @@
 # Maintainer: huybach1609 <huybach1609@gmail.com>
+# Still installs v0.1.4, the last Tauri release. Point this at the GPUI
+# archive (and update depends and sha256sums) once v0.2.0 is published.
 pkgname=clidb-bin
 pkgver=0.1.4
 pkgrel=1

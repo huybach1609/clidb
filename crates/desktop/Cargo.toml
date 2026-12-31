@@ -1,6 +1,6 @@
 [package]
 name = "clidb-gpui"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 publish = false
 
@@ -8,3 +8,7 @@ publish = false
 clidb-core = { path = "../core" }
 gpui-kit = "=1.2.0"
 dirs = "6"
+
+[[bin]]
+name = "clidb"
+path = "src/main.rs"

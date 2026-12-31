@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=clidb
+Comment=Save and run CLI commands
+Comment[vi]=Lưu và chạy lệnh CLI
+Exec=clidb
+Icon=vn.io.weback1609.clidb
+Terminal=false
+Categories=Development;
+StartupWMClass=vn.io.weback1609.clidb

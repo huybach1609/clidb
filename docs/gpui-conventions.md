@@ -14,9 +14,9 @@ Initialize the kit once and use its window helper to install Root.
 Run these checks at the worktree root with the installed Rust toolchain.
 
 ```sh
-cargo +1.101.0 fmt --all --check
-cargo +1.101.0 test --workspace --locked
-cargo +1.101.0 clippy --workspace --all-targets --locked -- -D warnings
+cargo fmt --all --check
+cargo test --workspace --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
 ```
 
 For visible changes, also open the app with sample data and check keyboard

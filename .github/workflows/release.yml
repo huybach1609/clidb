@@ -9,61 +9,39 @@ permissions:
   contents: write
 
 jobs:
-  release:
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: [ubuntu-22.04, macos-latest, windows-latest]
-    runs-on: ${{ matrix.platform }}
+  linux:
+    runs-on: ubuntu-22.04
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-
-      - name: Install frontend dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Install Linux dependencies
-        if: matrix.platform == 'ubuntu-22.04'
+      - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            build-essential \
-            curl \
-            wget \
-            file \
-            libxdo-dev \
-            libssl-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev
+          sudo apt-get install -y build-essential cmake pkg-config libfontconfig1-dev \
+            libfreetype-dev libssl-dev libvulkan-dev libwayland-dev libx11-xcb-dev \
+            libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libfuse2
 
-      - name: Build and publish Tauri app (AppImage + DEB on Linux)
-        if: matrix.platform == 'ubuntu-22.04'
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tagName: ${{ github.ref_name }}
-          releaseName: "v__VERSION__"
-          releaseBody: "See the assets below to download this version."
-          releaseDraft: false
-          prerelease: false
-          args: --bundles appimage,deb
+      - name: Install Rust from rust-toolchain.toml
+        run: rustup show
 
-      - name: Build and publish Tauri app (non-Linux)
-        if: matrix.platform != 'ubuntu-22.04'
-        uses: tauri-apps/tauri-action@v0
+      - name: Test
+        run: |
+          cargo test --workspace --locked
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Check the tag matches the crate version
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" crates/desktop/Cargo.toml
+
+      - name: Install linuxdeploy
+        run: |
+          curl -fsSLo /usr/local/bin/linuxdeploy \
+            https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          chmod +x /usr/local/bin/linuxdeploy
+
+      - name: Build packages
+        run: sh packaging/linux/build.sh tar deb appimage
+
+      - name: Publish release
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tagName: ${{ github.ref_name }}
-          releaseName: "v__VERSION__"
-          releaseBody: "See the assets below to download this version."
-          releaseDraft: false
-          prerelease: false
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" target/dist/* --title "$GITHUB_REF_NAME" --generate-notes
