@@ -1,9 +1,11 @@
+mod theme;
 use clidb_core::Store;
 use gpui_kit::{
     AppContext as _, Context, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
     TaskExt as _, Window, WindowOptions,
+    assets::IconName,
+    component::Icon,
     component::{ActiveTheme as _, label::Label},
-    div,
 };
 
 const APP_ID: &str = "vn.io.weback1609.clidb";
@@ -29,18 +31,19 @@ impl Preview {
 
 impl Render for Preview {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
+        theme::surface(cx)
             .items_center()
             .justify_center()
             .gap_2()
             .p_4()
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
-            .child(Label::new("CLIDB").text_2xl())
+            .child(
+                Icon::new(IconName::SquareTerminal)
+                    .size_8()
+                    .text_color(cx.theme().primary),
+            )
+            .child(theme::code(cx).text_2xl().child("CLIDB"))
             .child(Label::new(self.summary.clone()))
+            .child(theme::switch(cx))
             .child(
                 Label::new("Bản xem trước GPUI · Chỉ đọc")
                     .text_sm()
@@ -55,6 +58,7 @@ fn main() {
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            theme::init(cx);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();
