@@ -1,0 +1,10 @@
+[package]
+name = "clidb-gpui"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+clidb-core = { path = "../core" }
+gpui-kit = "=1.2.0"
+dirs = "6"

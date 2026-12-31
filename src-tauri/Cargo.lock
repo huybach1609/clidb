@@ -469,12 +469,20 @@ dependencies = [
 name = "clidb"
 version = "0.1.4"
 dependencies = [
- "serde",
- "serde_json",
+ "clidb-core",
  "tauri",
  "tauri-build",
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
+]
+
+[[package]]
+name = "clidb-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

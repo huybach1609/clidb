@@ -75,3 +75,4 @@ src/clidb-*/
 src/*.tar.*
 packaging/**/src/
 packaging/**/pkg/
+/target/

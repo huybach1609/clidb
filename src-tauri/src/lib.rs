@@ -1,26 +1,4 @@
 use tauri::Manager;
-mod ipc_error {
-    use serde::{Deserialize, Serialize};
-
-    /// Serializable command error for IPC. The frontend maps `message_key` through i18n;
-    /// `detail` is optional technical context (IO errors, etc.).
-    #[derive(Debug, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    pub struct IpcError {
-        pub message_key: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub detail: Option<String>,
-    }
-
-    impl IpcError {
-        pub fn new(message_key: impl Into<String>, detail: Option<String>) -> Self {
-            Self {
-                message_key: message_key.into(),
-                detail,
-            }
-        }
-    }
-}
 
 mod cli_service;
 mod native_menu;

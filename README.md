@@ -66,13 +66,54 @@ Pre-built installers are available on the [Releases page](https://github.com/huy
 
 ## Development
 
-### Prerequisites
+### GPUI preview on Linux
+
+The Rust workspace contains `clidb-core` and `clidb-gpui`. The Tauri app
+still builds separately in `src-tauri` and uses the same core. The GPUI
+preview shows the number of saved commands at startup. It cannot edit or
+execute them yet.
+
+Use Rust 1.101.0 for GPUI Kit 1.2.0 and GPUI 0.3.0. Rust 1.97.1 fails
+to compile the GPUI macros. These commands keep your default toolchain
+unchanged. On Arch Linux, use a graphical session with X11 or XWayland,
+a working Vulkan driver, and the development tools from `base-devel`,
+`pkgconf`, `libxkbcommon-x11`, `fontconfig` and `openssl`.
+
+```bash
+rustup toolchain install 1.101.0 --profile minimal --component clippy,rustfmt
+cargo +1.101.0 test --locked -p clidb-core
+cargo +1.101.0 run --locked -p clidb-gpui
+```
+
+To try the preview with isolated sample data, run this from the repository root.
+
+```bash
+(
+  export XDG_DATA_HOME="$(mktemp -d)"
+  db="$XDG_DATA_HOME/vn.io.weback1609.clidb/clidb"
+  mkdir -p "$db"
+  printf '%s\n' '[{"id":"demo","name":"Example","command":"true"}]' > "$db/data.json"
+  cargo +1.101.0 run --locked -p clidb-gpui
+)
+```
+
+Expect one saved command. Closing the window should exit the process.
+The preview leaves malformed data untouched. Tauri backs up malformed
+JSON before resetting it. Linux elevation uses `pkexec` from polkit.
+The automated denial test uses a local stub and never requests privileges.
+
+For Codex, the optional `gpui-kit` and `gpui-kit-design-guides` skills
+cover component APIs, window ownership, and design conventions.
+
+### Tauri
+
+#### Prerequisites
 
 * [Bun](https://bun.sh/)
 * [Rust](https://www.rust-lang.org/)
 * [Tauri CLI prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS
 
-### Setup
+#### Setup
 
 ```bash
 # Install frontend dependencies
