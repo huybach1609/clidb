@@ -42,3 +42,13 @@ This project is indexed by GitNexus as **clidb** (325 symbols, 689 relationships
 | Index, status, clean, wiki CLI commands | `.claude/skills/gitnexus/gitnexus-cli/SKILL.md` |
 
 <!-- gitnexus:end -->
+
+## GPUI parallel worktrees
+
+For Sprint 2 read [the handoff](docs/sprint-2.md) and [ownership](docs/agent-ownership.md).
+On `gpui/core` use GitNexus repo `clidb-core` for this checkout and Kanzo
+project `clidb`. Codex 1 starts with #321 then #322. On `gpui/ui` the lead
+uses repo `clidb` and owns #303–305. Use `cargo +1.101.0` in either checkout.
+Keep the two GitNexus indexes separate. Run impact upstream before editing,
+check UNKNOWN with text search, warn on HIGH or CRITICAL, and run
+detect_changes with scope all before committing.
