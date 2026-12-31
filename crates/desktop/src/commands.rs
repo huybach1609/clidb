@@ -1,4 +1,5 @@
 mod output;
+mod reorder;
 use crate::{APP_ID, shell, theme};
 use clidb_core::{CliCommand, Store};
 use clidb_gpui::{
@@ -11,9 +12,9 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
 };
 use gpui_kit::{
-    Anchor, App, ClipboardItem, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
-    UniformListScrollHandle, WeakEntity, Window,
+    Anchor, App, ClipboardItem, Context, Div, DragMoveEvent, FontWeight, InteractiveElement as _,
+    IntoElement, KeyDownEvent, ParentElement as _, Render, Stateful,
+    StatefulInteractiveElement as _, Styled as _, UniformListScrollHandle, WeakEntity, Window,
     assets::IconName,
     component::{
         ActiveTheme as _, Icon, h_flex,
@@ -22,11 +23,13 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    uniform_list,
+    px, uniform_list,
 };
+use reorder::{DragCommand, DropPosition, ReorderState};
 
 pub(crate) struct CommandPage {
     output: output::Output,
+    reorder: ReorderState,
     commands: Vec<CliCommand>,
     error: Option<&'static str>,
     selected: Option<String>,
@@ -60,6 +63,7 @@ impl CommandPage {
         };
         Self {
             output: Default::default(),
+            reorder: Default::default(),
             commands,
             error,
             selected: None,
@@ -96,13 +100,20 @@ impl CommandPage {
                 return Vec::new();
             };
             let state = page.read(cx);
+            let total = state.commands.len();
+            let can_reorder = total > 1 && !state.reorder.saving;
             range
                 .filter_map(|i| {
                     state.commands.get(i).map(|command| {
                         let selected = state.selected.as_deref() == Some(&command.id);
                         row(
                             command,
+                            i,
+                            total,
                             selected,
+                            state.reorder.is_dragging(&command.id),
+                            state.reorder.indicator_for(&command.id),
+                            can_reorder,
                             state.output.status(&command.id),
                             view.clone(),
                             cx,
@@ -181,6 +192,44 @@ enum FormAction {
 }
 
 impl CommandPage {
+    fn commit_reorder(&mut self, next: Vec<CliCommand>, cx: &mut Context<Self>) {
+        if self.reorder.saving {
+            return;
+        }
+        let Some(dir) = dirs::data_dir() else {
+            self.reorder.error = Some("Không tìm thấy thư mục dữ liệu.");
+            self.reorder.clear_drag();
+            cx.notify();
+            return;
+        };
+        let previous = self.commands.clone();
+        let ordered_ids: Vec<String> = next.iter().map(|c| c.id.clone()).collect();
+        self.commands = next;
+        let generation = self.reorder.begin_save();
+        cx.notify();
+
+        let pending = cx.background_executor().spawn(async move {
+            reorder::persist_order(&Store::new(dir.join(APP_ID)), &ordered_ids)
+        });
+        cx.spawn(async move |view, cx| {
+            let result = pending.await;
+            let _ = view.update(cx, |page, cx| match result {
+                Ok(()) => {
+                    if page.reorder.finish_save(generation, None) {
+                        cx.notify();
+                    }
+                }
+                Err((message, snapshot)) => {
+                    if page.reorder.finish_save(generation, Some(message)) {
+                        page.commands = snapshot.unwrap_or(previous);
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
     fn apply_outcome(&mut self, outcome: CommandOutcome) {
         match outcome {
             CommandOutcome::Saved(command) => {
@@ -234,13 +283,19 @@ impl CommandPage {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn row(
     command: &CliCommand,
+    index: usize,
+    total: usize,
     selected: bool,
+    dragging: bool,
+    drop_indicator: Option<DropPosition>,
+    can_reorder: bool,
     status: Option<&Status>,
     page: WeakEntity<CommandPage>,
     cx: &App,
-) -> Div {
+) -> Stateful<Div> {
     let id = command.id.clone();
     let running = matches!(status, Some(Status::Running));
     let run_action = if running {
@@ -253,6 +308,14 @@ fn row(
     let run_id = id.clone();
     let menu_view = page.clone();
     let menu_id = id.clone();
+    let drag_view = page.clone();
+    let drag_id = id.clone();
+    let drag_name = command.name.clone();
+    let move_view = page.clone();
+    let move_id = id.clone();
+    let leave_view = page.clone();
+    let drop_view = page.clone();
+    let drop_id = id.clone();
     let menu = theme::icon_button(
         format!("menu-{id}"),
         IconName::Ellipsis,
@@ -266,6 +329,20 @@ fn row(
                 .icon(Icon::new(icon))
                 .on_click(move |_, _, cx| {
                     let _ = view.update(cx, |page, cx| page.dispatch(action, &id, cx));
+                })
+        };
+        let step_item = |label: &'static str, icon, delta: isize, disabled: bool| {
+            let view = menu_view.clone();
+            let id = menu_id.clone();
+            PopupMenuItem::new(label)
+                .icon(Icon::new(icon))
+                .disabled(disabled)
+                .on_click(move |_, _, cx| {
+                    let _ = view.update(cx, |page, cx| {
+                        if let Some(next) = reorder::plan_step(&page.commands, &id, delta) {
+                            page.commit_reorder(next, cx);
+                        }
+                    });
                 })
         };
         let form_item = |label: &'static str, icon, action: fn(String) -> FormAction| {
@@ -289,6 +366,19 @@ fn row(
         ))
         .item(item("Sao chép lệnh", IconName::Copy, CommandAction::Copy))
         .separator()
+        .item(step_item(
+            "Di chuyển lên",
+            IconName::ArrowUp,
+            -1,
+            index == 0 || !can_reorder,
+        ))
+        .item(step_item(
+            "Di chuyển xuống",
+            IconName::ArrowDown,
+            1,
+            index + 1 >= total || !can_reorder,
+        ))
+        .separator()
         .item(item(
             if running {
                 "Xem tiến trình"
@@ -305,14 +395,107 @@ fn row(
         .item(form_item("Xóa", IconName::Trash, FormAction::Delete).danger())
     });
     let theme = cx.theme();
+    let indicator_color = theme.primary;
+    let handle = div()
+        .id(format!("drag-{drag_id}"))
+        .flex()
+        .items_center()
+        .justify_center()
+        .h_full()
+        .px_1()
+        .flex_shrink_0()
+        .text_color(theme.muted_foreground.opacity(0.6))
+        .when(can_reorder, |handle| {
+            handle
+                .cursor_grab()
+                .hover(|s| s.text_color(theme.foreground))
+                .on_drag(
+                    DragCommand {
+                        id: drag_id,
+                        name: drag_name,
+                    },
+                    move |drag, _, _, cx| {
+                        let _ = drag_view.update(cx, |page, cx| {
+                            page.reorder.start_drag(drag.id.clone());
+                            cx.notify();
+                        });
+                        reorder::preview(drag.name.clone(), cx)
+                    },
+                )
+        })
+        .child(Icon::new(IconName::GripVertical).size_4());
     h_flex()
+        .id(format!("row-{id}"))
+        .relative()
         .w_full()
         .h(gpui_kit::rems(3.5))
         .gap_2()
-        .px_5()
+        .pl_2()
+        .pr_5()
         .border_b_1()
         .border_color(theme.border)
         .when(selected, |row| row.bg(theme.primary.opacity(0.09)))
+        .when(dragging, |row| row.opacity(0.45))
+        .when(can_reorder, |row| {
+            row.on_drag_move::<DragCommand>(move |event: &DragMoveEvent<DragCommand>, _, cx| {
+                let target_id = move_id.clone();
+                if event.bounds.contains(&event.event.position) {
+                    let midpoint = event.bounds.origin.y + event.bounds.size.height / 2.0;
+                    let position = if event.event.position.y < midpoint {
+                        DropPosition::Before
+                    } else {
+                        DropPosition::After
+                    };
+                    let dragged_id = event.drag(cx).id.clone();
+                    let _ = move_view.update(cx, |page, cx| {
+                        if page.reorder.update_target(
+                            &page.commands,
+                            &dragged_id,
+                            &target_id,
+                            position,
+                        ) {
+                            cx.notify();
+                        }
+                    });
+                } else {
+                    let _ = leave_view.update(cx, |page, cx| {
+                        if page.reorder.leave_target(&target_id) {
+                            cx.notify();
+                        }
+                    });
+                }
+            })
+            .can_drop(move |drag, _, _| drag.is::<DragCommand>())
+            .on_drop::<DragCommand>(move |drag, _, cx| {
+                let _ = drop_view.update(cx, |page, cx| {
+                    if let Some(position) = page.reorder.indicator_for(&drop_id)
+                        && let Some(next) =
+                            reorder::plan_drop(&page.commands, &drag.id, &drop_id, position)
+                    {
+                        page.commit_reorder(next, cx);
+                        return;
+                    }
+                    if page.reorder.clear_drag() {
+                        cx.notify();
+                    }
+                });
+            })
+        })
+        .when_some(drop_indicator, |row, position| {
+            row.child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .h(px(2.))
+                    .bg(indicator_color)
+                    .map(|bar| match position {
+                        DropPosition::Before => bar.top_0(),
+                        DropPosition::After => bar.bottom_0(),
+                    }),
+            )
+        })
+        .child(handle)
         .child(
             h_flex()
                 .id(format!("inspect-{id}"))
@@ -391,6 +574,9 @@ fn row(
 
 impl Render for CommandPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !cx.has_active_drag() {
+            self.reorder.clear_drag();
+        }
         let toolbar = shell::toolbar(cx).child(
             h_flex()
                 .gap_3()
@@ -405,6 +591,7 @@ impl Render for CommandPage {
                     theme::icon_button("reload", IconName::RefreshCw, "Tải lại danh sách")
                         .on_click(cx.listener(|page, _, _, cx| {
                             let fresh = Self::load();
+                            page.reorder.invalidate();
                             page.commands = fresh.commands;
                             page.error = fresh.error;
                             page.scroll = fresh.scroll;
@@ -425,7 +612,37 @@ impl Render for CommandPage {
                     )
                 }),
         );
-        let frame = shell::frame(cx).child(toolbar);
+        let error_banner = self.reorder.error.map(|message| {
+            h_flex()
+                .flex_shrink_0()
+                .gap_2()
+                .px_5()
+                .py_2()
+                .bg(cx.theme().danger.opacity(0.08))
+                .border_b_1()
+                .border_color(cx.theme().danger.opacity(0.25))
+                .text_sm()
+                .text_color(cx.theme().danger)
+                .child(Icon::new(IconName::CircleAlert).size_4())
+                .child(div().flex_1().min_w_0().child(message))
+                .child(
+                    theme::icon_button("dismiss-reorder-error", IconName::X, "Đóng thông báo lỗi")
+                        .on_click(cx.listener(|page, _, _, cx| {
+                            page.reorder.dismiss_error();
+                            cx.notify();
+                        })),
+                )
+        });
+        let frame = shell::frame(cx)
+            .on_key_down(cx.listener(|page, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" && cx.has_active_drag() {
+                    cx.stop_active_drag(window);
+                    page.reorder.clear_drag();
+                    cx.notify();
+                }
+            }))
+            .child(toolbar)
+            .children(error_banner);
         if self.commands.is_empty() {
             return frame
                 .child(
@@ -512,6 +729,7 @@ mod tests {
             error: None,
             selected: Some("id-2".into()),
             output: Default::default(),
+            reorder: Default::default(),
             scroll: UniformListScrollHandle::new(),
         };
         page.apply_outcome(CommandOutcome::Cancelled);
