@@ -35,6 +35,13 @@ impl Default for Output {
 }
 
 impl Output {
+    pub(super) fn forget(&mut self, id: &str) {
+        self.state.forget_finished(id);
+        if self.active.as_ref().is_some_and(|(key, _)| key == id) && self.state.get(id).is_none() {
+            self.active = None;
+        }
+    }
+
     pub(super) fn status(&self, id: &str) -> Option<&Status> {
         self.state.get(id).map(|r| r.status())
     }

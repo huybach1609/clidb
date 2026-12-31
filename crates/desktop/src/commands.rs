@@ -1,7 +1,15 @@
 mod output;
 use crate::{APP_ID, shell, theme};
 use clidb_core::{CliCommand, Store};
-use clidb_gpui::execution::Status;
+use clidb_gpui::{
+    command_delete_dialog::open_delete,
+    command_form_view::{CommandOutcome, open_create, open_edit},
+    execution::Status,
+};
+use gpui_kit::component::{
+    Sizable as _,
+    button::{Button, ButtonVariants as _},
+};
 use gpui_kit::{
     Anchor, App, ClipboardItem, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
@@ -166,6 +174,66 @@ impl CommandPage {
     }
 }
 
+enum FormAction {
+    Create,
+    Edit(String),
+    Delete(String),
+}
+
+impl CommandPage {
+    fn apply_outcome(&mut self, outcome: CommandOutcome) {
+        match outcome {
+            CommandOutcome::Saved(command) => {
+                if let Some(current) = self.commands.iter_mut().find(|c| c.id == command.id) {
+                    if *current != command {
+                        self.output.forget(&command.id);
+                    }
+                    *current = command;
+                } else {
+                    self.commands.push(command);
+                    self.scroll.scroll_to_bottom();
+                }
+            }
+            CommandOutcome::Deleted(id) => {
+                self.commands.retain(|c| c.id != id);
+                if self.selected.as_deref() == Some(&id) {
+                    self.selected = None;
+                }
+                self.output.forget(&id);
+            }
+            CommandOutcome::Cancelled => {}
+        }
+    }
+
+    fn form(&self, action: FormAction, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(dir) = dirs::data_dir() else { return };
+        let store = Store::new(dir.join(APP_ID));
+        let page = cx.weak_entity();
+        let done = move |outcome, _: &mut Window, cx: &mut App| {
+            let _ = page.update(cx, |page, cx| {
+                page.apply_outcome(outcome);
+                cx.notify();
+            });
+        };
+        match &action {
+            FormAction::Create => open_create(store, window, cx, done),
+            FormAction::Edit(id) | FormAction::Delete(id) => {
+                if matches!(self.output.status(id), Some(Status::Running)) {
+                    return;
+                }
+                let Some(command) = find(&self.commands, id) else {
+                    return;
+                };
+                if matches!(action, FormAction::Edit(_)) {
+                    open_edit(store, command, window, cx, done);
+                } else {
+                    open_delete(store, command, window, cx, done);
+                }
+            }
+        }
+    }
+}
+
 fn row(
     command: &CliCommand,
     selected: bool,
@@ -200,6 +268,16 @@ fn row(
                     let _ = view.update(cx, |page, cx| page.dispatch(action, &id, cx));
                 })
         };
+        let form_item = |label: &'static str, icon, action: fn(String) -> FormAction| {
+            let view = menu_view.clone();
+            let id = menu_id.clone();
+            PopupMenuItem::new(label)
+                .icon(Icon::new(icon))
+                .disabled(running)
+                .on_click(move |_, window, cx| {
+                    let _ = view.update(cx, |page, cx| page.form(action(id.clone()), window, cx));
+                })
+        };
         menu.item(item(
             if selected {
                 "Ẩn chi tiết"
@@ -223,16 +301,8 @@ fn row(
         .when(has_output && !running, |menu| {
             menu.item(item("Xem kết quả", IconName::Terminal, CommandAction::Show))
         })
-        .item(
-            PopupMenuItem::new("Sửa")
-                .icon(Icon::new(IconName::Pencil))
-                .disabled(true),
-        )
-        .item(
-            PopupMenuItem::new("Xóa")
-                .icon(Icon::new(IconName::Trash))
-                .disabled(true),
-        )
+        .item(form_item("Sửa", IconName::Pencil, FormAction::Edit))
+        .item(form_item("Xóa", IconName::Trash, FormAction::Delete).danger())
     });
     let theme = cx.theme();
     h_flex()
@@ -341,7 +411,19 @@ impl Render for CommandPage {
                             page.selected = None;
                             cx.notify();
                         })),
-                ),
+                )
+                .when(self.error.is_none(), |bar| {
+                    bar.child(
+                        Button::new("create")
+                            .small()
+                            .primary()
+                            .icon(Icon::new(IconName::Plus))
+                            .label("Thêm lệnh")
+                            .on_click(cx.listener(|page, _, window, cx| {
+                                page.form(FormAction::Create, window, cx)
+                            })),
+                    )
+                }),
         );
         let frame = shell::frame(cx).child(toolbar);
         if self.commands.is_empty() {
@@ -373,7 +455,7 @@ impl Render for CommandPage {
                                 .child(if self.error.is_some() {
                                     "Kiểm tra tệp dữ liệu rồi tải lại."
                                 } else {
-                                    "Thêm lệnh trong bản Tauri rồi tải lại."
+                                    "Chọn “Thêm lệnh” để tạo lệnh đầu tiên."
                                 }),
                         ),
                 )
@@ -421,5 +503,26 @@ mod tests {
         assert!(find(&[], "id-0").is_none());
         let commands: Vec<_> = (0..1000).map(sample).collect();
         assert_eq!(find(&commands, "id-999").unwrap().command, "echo 999");
+    }
+
+    #[test]
+    fn dialog_results_update_only_the_target_id_and_preserve_order() {
+        let mut page = CommandPage {
+            commands: vec![sample(1), sample(2)],
+            error: None,
+            selected: Some("id-2".into()),
+            output: Default::default(),
+            scroll: UniformListScrollHandle::new(),
+        };
+        page.apply_outcome(CommandOutcome::Cancelled);
+        assert_eq!(page.commands, [sample(1), sample(2)]);
+        let mut edit = sample(2);
+        edit.name = "Đã sửa".into();
+        page.apply_outcome(CommandOutcome::Saved(edit.clone()));
+        page.apply_outcome(CommandOutcome::Saved(sample(3)));
+        assert_eq!(page.commands, [sample(1), edit, sample(3)]);
+        page.apply_outcome(CommandOutcome::Deleted("id-2".into()));
+        assert!(page.selected.is_none());
+        assert_eq!(page.commands, [sample(1), sample(3)]);
     }
 }

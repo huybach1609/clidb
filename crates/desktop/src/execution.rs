@@ -41,6 +41,13 @@ pub struct ExecutionState {
 }
 
 impl ExecutionState {
+    /// Invalidate results after a stored command changes, preserving live workers.
+    pub fn forget_finished(&mut self, id: &str) {
+        if self.running(id).is_none() {
+            self.runs.remove(id);
+        }
+    }
+
     pub fn get(&self, id: &str) -> Option<&Run> {
         self.runs.get(id)
     }
