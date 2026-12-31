@@ -1,8 +1,9 @@
+mod shell;
 mod theme;
 use clidb_core::Store;
 use gpui_kit::{
     AppContext as _, Context, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    TaskExt as _, Window, WindowOptions,
+    TaskExt as _, Window,
     assets::IconName,
     component::Icon,
     component::{ActiveTheme as _, label::Label},
@@ -31,24 +32,23 @@ impl Preview {
 
 impl Render for Preview {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        theme::surface(cx)
-            .items_center()
-            .justify_center()
-            .gap_2()
-            .p_4()
-            .child(
-                Icon::new(IconName::SquareTerminal)
-                    .size_8()
-                    .text_color(cx.theme().primary),
-            )
-            .child(theme::code(cx).text_2xl().child("CLIDB"))
-            .child(Label::new(self.summary.clone()))
-            .child(theme::switch(cx))
-            .child(
-                Label::new("Bản xem trước GPUI · Chỉ đọc")
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground),
-            )
+        shell::frame(cx).child(shell::toolbar(cx)).child(
+            shell::content()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .p_4()
+                .child(
+                    Icon::new(IconName::Terminal)
+                        .size_8()
+                        .text_color(cx.theme().primary),
+                )
+                .child(theme::code(cx).child(self.summary.clone()))
+                .child(
+                    Label::new("Bản xem trước GPUI · Chỉ đọc")
+                        .text_color(cx.theme().muted_foreground),
+                ),
+        )
     }
 }
 
@@ -65,7 +65,7 @@ fn main() {
                 }
             })
             .detach();
-            gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+            gpui_kit::open_window(shell::options(cx), cx, move |window, cx| {
                 window.set_window_title("CLIDB · GPUI");
                 cx.new(|_| preview)
             })
