@@ -710,7 +710,7 @@ impl Render for CommandPage {
         if initial && window.focused(cx).is_none() && !window.has_active_dialog(cx) {
             focus.focus(window, cx);
         }
-        let frame = shell::frame(cx)
+        let frame = shell::frame(window, cx)
             .track_focus(focus)
             .on_modifiers_changed(cx.listener(
                 |page, event: &gpui_kit::ModifiersChangedEvent, _, cx| {

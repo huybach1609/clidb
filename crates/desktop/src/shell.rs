@@ -1,8 +1,8 @@
 use crate::theme;
 use clidb_gpui::i18n::Msg;
 use gpui_kit::{
-    App, Bounds, Div, FontWeight, ParentElement as _, Styled as _, WindowBounds, WindowDecorations,
-    WindowOptions,
+    App, Bounds, Div, FontWeight, ParentElement as _, Styled as _, Window, WindowBounds,
+    WindowDecorations, WindowOptions,
     assets::IconName,
     component::{ActiveTheme as _, Icon, TitleBar, h_flex},
     div, px, size,
@@ -20,7 +20,7 @@ pub fn options(cx: &App) -> WindowOptions {
     }
 }
 
-pub fn frame(cx: &App) -> Div {
+pub fn frame(window: &Window, cx: &App) -> Div {
     theme::surface(cx).overflow_hidden().child(
         TitleBar::new()
             .child(
@@ -28,18 +28,26 @@ pub fn frame(cx: &App) -> Div {
                     .h_full()
                     .min_w_0()
                     .gap_2()
-                    .px_2()
+                    .pl_3()
+                    .pr_2()
                     .child(
                         Icon::new(IconName::SquareTerminal)
-                            .size_5()
+                            .size_4()
+                            .flex_shrink_0()
                             .text_color(cx.theme().primary),
                     )
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child("CLIDB"))
-                    .children(crate::system::menu_bar(cx)),
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("CLIDB"),
+                    )
+                    .children(crate::system::menu_bar(window, cx)),
             )
             .child(
                 h_flex()
                     .flex_shrink_0()
+                    .gap_1()
                     .px_2()
                     .child(crate::preferences::language())
                     .child(theme::switch(cx))
