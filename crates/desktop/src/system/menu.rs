@@ -208,18 +208,20 @@ mod tests {
 
     #[test]
     fn menus_reflect_dark_mode_and_locale() {
-        set_locale("vi");
-        let light_vi = build_menus(false);
-        let dark_vi = build_menus(true);
-        assert_eq!(dark_mode_checked(&light_vi), Some(false));
-        assert_eq!(dark_mode_checked(&dark_vi), Some(true));
-        assert!(light_vi.iter().any(|m| m.name.as_ref() == "Hiển thị"));
-        assert!(light_vi.iter().any(|m| m.name.as_ref() == "Cửa sổ"));
+        crate::test_locale::with_lock(|| {
+            set_locale("vi");
+            let light_vi = build_menus(false);
+            let dark_vi = build_menus(true);
+            assert_eq!(dark_mode_checked(&light_vi), Some(false));
+            assert_eq!(dark_mode_checked(&dark_vi), Some(true));
+            assert!(light_vi.iter().any(|m| m.name.as_ref() == "Hiển thị"));
+            assert!(light_vi.iter().any(|m| m.name.as_ref() == "Cửa sổ"));
 
-        set_locale("en");
-        let light_en = build_menus(false);
-        assert_eq!(dark_mode_checked(&light_en), Some(false));
-        assert!(light_en.iter().any(|m| m.name.as_ref() == "View"));
-        assert!(light_en.iter().any(|m| m.name.as_ref() == "Window"));
+            set_locale("en");
+            let light_en = build_menus(false);
+            assert_eq!(dark_mode_checked(&light_en), Some(false));
+            assert!(light_en.iter().any(|m| m.name.as_ref() == "View"));
+            assert!(light_en.iter().any(|m| m.name.as_ref() == "Window"));
+        });
     }
 }
