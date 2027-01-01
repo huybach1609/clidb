@@ -10,7 +10,7 @@ use clidb_gpui::{
     execution::Status,
 };
 use gpui_kit::component::{
-    Disableable as _, Sizable as _,
+    Disableable as _,
     button::{Button, ButtonVariants as _},
     tooltip::Tooltip,
 };
@@ -23,12 +23,15 @@ use gpui_kit::{
         ActiveTheme as _, Icon, WindowExt as _, h_flex,
         menu::{DropdownMenu as _, PopupMenuItem},
         scroll::ScrollableElement as _,
+        v_flex,
     },
     div,
     prelude::FluentBuilder as _,
     px, uniform_list,
 };
 use reorder::{DragCommand, DropPosition, PersistOutcome, ReorderState};
+
+const ROW_HEIGHT: f32 = 54.0;
 
 pub(crate) struct CommandPage {
     digits: keyboard::Digits,
@@ -139,12 +142,55 @@ impl CommandPage {
         })
         .size_full()
         .track_scroll(&self.scroll);
-        shell::content()
-            .relative()
-            .pt_4()
-            .pb_2()
-            .child(list)
-            .vertical_scrollbar(&self.scroll)
+        let list_height = px(ROW_HEIGHT * self.commands.len() as f32 + 2.0);
+        shell::content().px_4().py_3().child(
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .w_full()
+                .h(list_height)
+                .max_h_full()
+                .min_h_0()
+                .overflow_hidden()
+                .rounded(cx.theme().radius_lg)
+                .border_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().colors.list)
+                .child(list)
+                .vertical_scrollbar(&self.scroll),
+        )
+    }
+
+    fn status_bar(&self, cx: &Context<Self>) -> Div {
+        let theme = cx.theme();
+        let shortcut_hint = if cfg!(target_os = "macos") {
+            "⌘1–9 · ⌘N"
+        } else {
+            "Ctrl+1–9 · Ctrl+N"
+        };
+        h_flex()
+            .h(px(26.))
+            .flex_shrink_0()
+            .px_4()
+            .items_center()
+            .justify_between()
+            .bg(theme.title_bar)
+            .border_t_1()
+            .border_color(theme.border)
+            .text_size(px(11.5))
+            .text_color(theme.muted_foreground)
+            .child(format!(
+                "{} {}",
+                self.commands.len(),
+                Msg::SavedCommands.text().to_lowercase()
+            ))
+            .child(
+                theme::code(cx)
+                    .text_size(px(11.))
+                    .text_color(theme.muted_foreground.opacity(0.8))
+                    .child(shortcut_hint),
+            )
     }
 
     fn details(&self, command: &CliCommand, cx: &Context<Self>) -> Div {
@@ -154,10 +200,10 @@ impl CommandPage {
             .flex_col()
             .flex_shrink_0()
             .max_h(gpui_kit::relative(0.45))
-            .px_5()
+            .px_4()
             .py_3()
             .gap_2()
-            .bg(cx.theme().muted)
+            .bg(cx.theme().secondary)
             .border_t_1()
             .border_color(cx.theme().border)
             .child(
@@ -173,7 +219,8 @@ impl CommandPage {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::MEDIUM)
                             .child(command.name.clone()),
                     )
                     .child(
@@ -489,7 +536,7 @@ fn row(
         .h_full()
         .px_1()
         .flex_shrink_0()
-        .text_color(theme.muted_foreground.opacity(0.6))
+        .text_color(theme.muted_foreground.opacity(0.35))
         .when(can_reorder, |handle| {
             handle
                 .cursor_grab()
@@ -509,91 +556,117 @@ fn row(
                 )
         })
         .child(Icon::new(IconName::GripVertical).size_4());
-    let pill = || {
+    let badge = || {
         h_flex()
             .flex_shrink_0()
+            .items_center()
             .gap_1()
             .px_1p5()
-            .rounded_full()
-            .text_xs()
+            .py(px(2.))
+            .rounded_sm()
+            .text_size(px(10.5))
+            .line_height(px(13.))
+            .font_weight(FontWeight::MEDIUM)
     };
     let tooltip_command = command.command.clone();
-    let card_bg = if theme.is_dark() {
-        theme.muted.opacity(0.5)
-    } else {
-        theme.background
-    };
-    let title = h_flex()
+    let command_preview = command
+        .command
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let title = v_flex()
         .id(format!("inspect-{id}"))
         .h_full()
         .flex_1()
         .min_w_0()
-        .gap_2()
+        .justify_center()
+        .gap(px(2.))
         .on_click(move |_, _, cx| {
             let _ = page.update(cx, |page, cx| {
                 page.dispatch(CommandAction::Inspect, &id, cx)
             });
         })
         .child(
-            div()
-                .id("name")
+            h_flex()
                 .min_w_0()
-                .truncate()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(command.name.clone())
-                // As in the Tauri build, the command shows on hover.
-                .tooltip(move |window, cx| {
-                    let text = tooltip_command.clone();
-                    Tooltip::element(move |_, cx| {
+                .gap_1p5()
+                .items_center()
+                .child(
+                    div()
+                        .id("name")
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(13.5))
+                        .line_height(px(18.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(command.name.clone())
+                        // As in the Tauri build, the command shows on hover.
+                        .tooltip(move |window, cx| {
+                            let text = tooltip_command.clone();
+                            Tooltip::element(move |_, cx| {
+                                theme::code(cx)
+                                    .max_w(gpui_kit::rems(32.))
+                                    .max_h(gpui_kit::rems(11.))
+                                    .overflow_hidden()
+                                    .child(text.clone())
+                            })
+                            .build(window, cx)
+                        }),
+                )
+                .when(command.requires_root, |title| {
+                    title.child(
+                        badge()
+                            .bg(theme.danger.opacity(0.10))
+                            .text_color(theme.danger)
+                            .child(Icon::new(IconName::ShieldAlert).size(px(11.)))
+                            .child("SUDO"),
+                    )
+                })
+                .when(!command.envs.is_empty(), |title| {
+                    title.child(
+                        badge()
+                            .bg(theme.muted)
+                            .text_color(theme.muted_foreground)
+                            .child("Env"),
+                    )
+                })
+                .when(hint, |title| {
+                    title.child(
                         theme::code(cx)
-                            .max_w(gpui_kit::rems(32.))
-                            .max_h(gpui_kit::rems(11.))
-                            .overflow_hidden()
-                            .child(text.clone())
-                    })
-                    .build(window, cx)
+                            .flex_shrink_0()
+                            .px_1p5()
+                            .py(px(2.))
+                            .rounded_sm()
+                            .border_1()
+                            .border_color(theme.border)
+                            .bg(theme.muted)
+                            .text_size(px(10.5))
+                            .line_height(px(13.))
+                            .child((index + 1).to_string()),
+                    )
+                })
+                .when(running, |title| {
+                    title.child(
+                        badge()
+                            .bg(theme.success.opacity(0.14))
+                            .text_color(theme.success)
+                            .child(Icon::new(IconName::LoaderCircle).size(px(11.)))
+                            .child(Msg::Running.text()),
+                    )
                 }),
         )
-        .when(command.requires_root, |title| {
-            title.child(
-                pill()
-                    .bg(theme.danger.opacity(0.15))
-                    .text_color(theme.danger)
-                    .child(Icon::new(IconName::ShieldAlert).size_3())
-                    .child("SUDO"),
-            )
-        })
-        .when(!command.envs.is_empty(), |title| {
-            title.child(
-                pill()
-                    .border_1()
-                    .border_color(theme.border)
-                    .text_color(theme.muted_foreground)
-                    .child("Env"),
-            )
-        })
-        .when(hint, |title| {
-            title.child(
-                theme::code(cx)
-                    .flex_shrink_0()
-                    .px_1p5()
-                    .rounded_sm()
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.muted)
-                    .text_xs()
-                    .child((index + 1).to_string()),
-            )
-        })
-        .when(running, |title| {
-            title.child(
-                pill()
-                    .bg(theme.success.opacity(0.15))
-                    .text_color(theme.success)
-                    .child(Icon::new(IconName::LoaderCircle).size_3())
-                    .child(Msg::Running.text()),
-            )
-        });
+        .child(
+            theme::code(cx)
+                .w_full()
+                .min_w_0()
+                .truncate()
+                .text_size(px(11.5))
+                .line_height(px(16.))
+                .text_color(theme.muted_foreground.opacity(0.85))
+                .child(command_preview),
+        );
     let form_button = |key: &str, icon, label: Msg, color, action: fn(String) -> FormAction| {
         let view = form_view.clone();
         let id = form_id.clone();
@@ -604,12 +677,15 @@ fn row(
                 let _ = view.update(cx, |page, cx| page.form(action(id.clone()), window, cx));
             })
     };
+    let run_icon_color = if running {
+        theme.success
+    } else {
+        theme.muted_foreground
+    };
     let actions = h_flex()
         .flex_shrink_0()
         .gap_1()
         .pl_2()
-        .border_l_1()
-        .border_color(theme.border)
         .child(
             theme::icon_button(
                 format!("run-{run_id}"),
@@ -626,7 +702,7 @@ fn row(
                 } else {
                     IconName::Play
                 })
-                .text_color(theme.success),
+                .text_color(run_icon_color),
             )
             .on_click(move |_, _, cx| {
                 let _ = run_view.update(cx, |page, cx| page.dispatch(run_action, &run_id, cx));
@@ -650,34 +726,26 @@ fn row(
                 ))
         })
         .child(menu);
-    let card = h_flex()
+    let content = h_flex()
         .size_full()
         .gap_2()
-        .pl_2()
-        .pr_2()
-        .rounded(theme.radius_lg)
-        .border_1()
-        .border_color(theme.border)
-        .bg(card_bg)
-        .hover(|s| s.border_color(theme.primary.opacity(0.4)))
-        .when(selected, |card| {
-            card.border_color(theme.primary.opacity(0.6))
+        .px_3()
+        .items_center()
+        .when(index + 1 < total, |row| {
+            row.border_b_1().border_color(theme.border.opacity(0.7))
         })
-        .when(running, |card| {
-            card.border_color(theme.success.opacity(0.6))
-                .bg(theme.success.opacity(0.05))
-        })
+        .hover(|s| s.bg(theme.list_hover))
+        .when(selected, |row| row.bg(theme.list_active))
+        .when(running, |row| row.bg(theme.success.opacity(0.08)))
         .child(handle)
         .child(title)
         .child(actions);
-    // Rows share one height in the virtual list; the bottom padding is the gap.
+    // Rows share one height inside the grouped container.
     div()
         .id(format!("row-{row_id}"))
         .relative()
         .w_full()
-        .h(gpui_kit::rems(3.75))
-        .px_5()
-        .pb_2()
+        .h(px(ROW_HEIGHT))
         .when(dragging, |row| row.opacity(0.45))
         .when(can_reorder, |row| {
             row.on_drag_move::<DragCommand>(move |event: &DragMoveEvent<DragCommand>, _, cx| {
@@ -738,7 +806,7 @@ fn row(
                     }),
             )
         })
-        .child(card)
+        .child(content)
 }
 
 impl Render for CommandPage {
@@ -746,28 +814,6 @@ impl Render for CommandPage {
         if !cx.has_active_drag() {
             self.reorder.clear_drag();
         }
-        let has_list = self.error.is_none() && !self.commands.is_empty();
-        let narrow = window.viewport_size().width < px(520.);
-        let header_actions = h_flex()
-            .gap_1()
-            .child(
-                theme::icon_button("reload", IconName::RefreshCw, Msg::Reload.text())
-                    .on_click(cx.listener(|page, _, _, cx| page.reload(cx))),
-            )
-            // The empty state has its own primary button.
-            .when(has_list, |bar| {
-                bar.child(
-                    Button::new("create")
-                        .small()
-                        .primary()
-                        .icon(Icon::new(IconName::Plus))
-                        .when(!narrow, |button| button.label(Msg::Add.text()))
-                        .accessibility_label(Msg::Add.text())
-                        .on_click(cx.listener(|page, _, window, cx| {
-                            page.form(FormAction::Create, window, cx)
-                        })),
-                )
-            });
         let error_banner = self.reorder.error.map(|message| {
             let message = message.text();
             h_flex()
@@ -795,10 +841,17 @@ impl Render for CommandPage {
         if initial && window.focused(cx).is_none() && !window.has_active_dialog(cx) {
             focus.focus(window, cx);
         }
-        // The badge gives way to the title in narrow windows.
-        let count = (self.error.is_none() && !narrow).then_some(self.commands.len());
-        let frame = shell::frame(count, header_actions, cx)
+        let menu_bar = crate::system::menu_bar(cx);
+        let frame = shell::frame(menu_bar, cx)
             .track_focus(focus)
+            .on_action(
+                cx.listener(|page, _: &crate::system::CreateCommand, window, cx| {
+                    page.form(FormAction::Create, window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|page, _: &crate::system::ReloadCommands, _, cx| page.reload(cx)),
+            )
             .on_modifiers_changed(cx.listener(
                 |page, event: &gpui_kit::ModifiersChangedEvent, _, cx| {
                     if !event.modifiers.control && !event.modifiers.platform {
@@ -888,6 +941,9 @@ impl Render for CommandPage {
             .children(self.output.panel(cx))
             .when_some(selected, |frame, command| {
                 frame.child(self.details(command, cx))
+            })
+            .when(self.error.is_none(), |frame| {
+                frame.child(self.status_bar(cx))
             })
     }
 }

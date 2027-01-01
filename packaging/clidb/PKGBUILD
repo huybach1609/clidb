@@ -1,7 +1,7 @@
 # Maintainer: huybach1609 <huybach1609@gmail.com>
 # Builds the checkout this file lives in: cd packaging/clidb && makepkg -si
 pkgname=clidb
-pkgver=0.2.0
+pkgver=0.2.1
 pkgrel=1
 pkgdesc="Save and run CLI commands"
 arch=('x86_64' 'aarch64')

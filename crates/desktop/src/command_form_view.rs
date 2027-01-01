@@ -3,10 +3,11 @@ use crate::command_form::{CommandDraft, EnvRow, FormError};
 use crate::i18n::Msg;
 use clidb_core::{CliCommand, CommandError, Store};
 use gpui_kit::{
-    App, AppContext as _, Div, Entity, Focusable as _, InteractiveElement as _, ParentElement as _,
-    Styled as _, Window,
+    App, AppContext as _, Div, Entity, Focusable as _, FontWeight, InteractiveElement as _,
+    ParentElement as _, Styled as _, Window,
+    assets::IconName,
     component::{
-        ActiveTheme as _, Disableable as _, WindowExt as _,
+        ActiveTheme as _, Disableable as _, Icon, Sizable as _, WindowExt as _,
         button::{Button, ButtonVariants as _},
         checkbox::Checkbox,
         dialog::DialogId,
@@ -284,7 +285,12 @@ impl Form {
             .child(
                 v_flex()
                     .gap_1()
-                    .child(Msg::Name.text())
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(Msg::Name.text()),
+                    )
                     .child(Input::new(&self.name).disabled(busy))
                     .children(
                         errors
@@ -304,11 +310,20 @@ impl Form {
                         c.stop_propagation();
                         w.focus_prev(c);
                     })
-                    .child(Msg::Command.text())
                     .child(
-                        Textarea::new(&self.command)
-                            .aria_label(Msg::Command.text())
-                            .disabled(busy),
+                        div()
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(Msg::Command.text()),
+                    )
+                    .child(
+                        div()
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .child(
+                                Textarea::new(&self.command)
+                                    .aria_label(Msg::Command.text())
+                                    .disabled(busy),
+                            ),
                     )
                     .children(
                         errors
@@ -326,15 +341,21 @@ impl Form {
                         w.refresh();
                     }),
             )
-            .child(Msg::Env.text());
+            .child(
+                div()
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(Msg::Env.text()),
+            );
         if !self.rows.is_empty() {
             fields = fields.child(
                 h_flex()
                     .gap_2()
+                    .text_size(px(11.5))
                     .text_color(cx.theme().muted_foreground)
                     .child(div().flex_1().child(Msg::Key.text()))
                     .child(div().flex_1().child(Msg::Value.text()))
-                    .child(div().w(px(48.))),
+                    .child(div().w(px(28.))),
             );
         }
         for (index, entry) in self.rows.iter().enumerate() {
@@ -370,8 +391,13 @@ impl Form {
                             )
                             .child(
                                 Button::new(("remove", key.entity_id()))
+                                    .small()
                                     .ghost()
-                                    .label(Msg::Remove.text())
+                                    .icon(Icon::new(IconName::X))
+                                    .accessibility_label(format!(
+                                        "{} {row}",
+                                        Msg::RemoveVariable.text()
+                                    ))
                                     .tooltip(format!("{} {row}", Msg::RemoveVariable.text()))
                                     .disabled(busy)
                                     .on_click(move |_, w, c| {

@@ -1,14 +1,8 @@
 use crate::{APP_ID, theme};
-use clidb_gpui::i18n::{Msg, english};
+use clidb_gpui::i18n::Msg;
 use gpui_kit::{
-    Anchor, App, Window,
-    assets::IconName,
-    component::{
-        Icon, Sizable as _, ThemeMode, WindowExt as _,
-        button::{Button, ButtonVariants as _},
-        menu::{DropdownMenu as _, PopupMenuItem},
-        set_locale,
-    },
+    App, Window,
+    component::{ThemeMode, WindowExt as _, set_locale},
 };
 use std::{fs, path::PathBuf};
 
@@ -52,27 +46,11 @@ pub fn save(key: &str, value: &str, window: &mut Window, cx: &mut App) {
     }
 }
 
-pub fn language() -> impl gpui_kit::IntoElement {
-    Button::new("language")
-        .small()
-        .ghost()
-        .icon(Icon::new(IconName::Languages))
-        .accessibility_label(Msg::Language.text())
-        .tooltip(Msg::Language.text())
-        .dropdown_menu_with_anchor(Anchor::TopRight, |menu, _, _| {
-            let item = |code: &'static str, label: &'static str| {
-                PopupMenuItem::new(label)
-                    .checked(english() == (code == "en"))
-                    .on_click(move |_, window, cx| {
-                        set_locale(code);
-                        crate::system::sync_menus(cx);
-                        cx.refresh_windows();
-                        save("language", code, window, cx);
-                    })
-            };
-            menu.item(item("vi", "Tiếng Việt"))
-                .item(item("en", "English"))
-        })
+pub fn set_language(code: &'static str, window: &mut Window, cx: &mut App) {
+    set_locale(code);
+    crate::system::sync_menus(cx);
+    cx.refresh_windows();
+    save("language", code, window, cx);
 }
 
 pub fn open_about(window: &mut Window, cx: &mut App) {

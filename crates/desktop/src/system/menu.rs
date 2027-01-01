@@ -1,17 +1,22 @@
 use clidb_gpui::i18n::Msg;
 use gpui_kit::{
-    App, IntoElement, KeyBinding, Menu, MenuItem, OsAction, OwnedMenu, Window, actions,
+    App, Entity, Global, KeyBinding, Menu, MenuItem, OsAction, OwnedMenu, WeakEntity, Window,
+    actions,
     base::GlobalState,
     component::{
         ActiveTheme as _,
         input::{Copy, Cut, Paste, Redo, SelectAll, Undo},
-        menu::set_window_menu,
+        menu::{AppMenuBar, set_window_menu},
     },
 };
 
 actions!(
     clidb,
     [
+        CreateCommand,
+        ReloadCommands,
+        UseVietnamese,
+        UseEnglish,
         OpenAbout,
         ToggleDarkMode,
         ToggleFullscreen,
@@ -22,6 +27,11 @@ actions!(
         Quit,
     ]
 );
+
+#[derive(Default)]
+struct MenuBarSlot(Option<WeakEntity<AppMenuBar>>);
+
+impl Global for MenuBarSlot {}
 
 fn with_active_window(cx: &mut App, f: impl FnOnce(&mut Window, &mut App)) {
     let Some(handle) = cx
@@ -38,6 +48,8 @@ fn with_active_window(cx: &mut App, f: impl FnOnce(&mut Window, &mut App)) {
 fn bind_shortcuts(cx: &mut App) {
     #[cfg(target_os = "macos")]
     cx.bind_keys([
+        KeyBinding::new("cmd-n", CreateCommand, None),
+        KeyBinding::new("cmd-r", ReloadCommands, None),
         KeyBinding::new("cmd-shift-d", ToggleDarkMode, None),
         KeyBinding::new("ctrl-cmd-f", ToggleFullscreen, None),
         KeyBinding::new("cmd-m", MinimizeWindow, None),
@@ -47,6 +59,8 @@ fn bind_shortcuts(cx: &mut App) {
 
     #[cfg(not(target_os = "macos"))]
     cx.bind_keys([
+        KeyBinding::new("ctrl-n", CreateCommand, None),
+        KeyBinding::new("ctrl-r", ReloadCommands, None),
         KeyBinding::new("ctrl-shift-d", ToggleDarkMode, None),
         KeyBinding::new("f11", ToggleFullscreen, None),
         KeyBinding::new("ctrl-w", CloseWindow, None),
@@ -60,6 +74,20 @@ pub(super) fn init(cx: &mut App) {
 
     // Defer window mutations out of `on_action` so AppMenuBar/PopupMenu dispatch
     // never re-enters an already-borrowed window handle.
+    cx.on_action(|_: &UseVietnamese, cx| {
+        cx.defer(|cx| {
+            with_active_window(cx, |window, cx| {
+                crate::preferences::set_language("vi", window, cx)
+            })
+        });
+    });
+    cx.on_action(|_: &UseEnglish, cx| {
+        cx.defer(|cx| {
+            with_active_window(cx, |window, cx| {
+                crate::preferences::set_language("en", window, cx)
+            })
+        });
+    });
     cx.on_action(|_: &OpenAbout, cx| {
         cx.defer(|cx| with_active_window(cx, crate::preferences::open_about));
     });
@@ -101,8 +129,19 @@ pub fn build_menus(dark: bool) -> Vec<Menu> {
         MenuItem::action(Msg::MenuQuit.text(), Quit),
     ]);
 
+    #[cfg(target_os = "macos")]
+    let file_menu = Menu::new(Msg::MenuFile.text()).items([
+        MenuItem::action(Msg::Add.text(), CreateCommand),
+        MenuItem::action(Msg::Reload.text(), ReloadCommands),
+        MenuItem::separator(),
+        MenuItem::action(Msg::MenuCloseWindow.text(), CloseWindow),
+    ]);
+
     #[cfg(not(target_os = "macos"))]
     let file_menu = Menu::new(Msg::MenuFile.text()).items([
+        MenuItem::action(Msg::Add.text(), CreateCommand),
+        MenuItem::action(Msg::Reload.text(), ReloadCommands),
+        MenuItem::separator(),
         MenuItem::action(Msg::MenuCloseWindow.text(), CloseWindow),
         MenuItem::action(Msg::MenuRestart.text(), Restart),
         MenuItem::separator(),
@@ -119,10 +158,16 @@ pub fn build_menus(dark: bool) -> Vec<Menu> {
         MenuItem::os_action(Msg::MenuSelectAll.text(), SelectAll, OsAction::SelectAll),
     ]);
 
+    let is_en = clidb_gpui::i18n::english();
     let view_menu = Menu::new(Msg::MenuView.text()).items([
         MenuItem::action(Msg::MenuFullscreen.text(), ToggleFullscreen),
         MenuItem::separator(),
         MenuItem::action(Msg::MenuDarkMode.text(), ToggleDarkMode).checked(dark),
+        MenuItem::separator(),
+        MenuItem::submenu(Menu::new(Msg::Language.text()).items([
+            MenuItem::action("Tiếng Việt", UseVietnamese).checked(!is_en),
+            MenuItem::action("English", UseEnglish).checked(is_en),
+        ])),
     ]);
 
     let window_menu = Menu::new(Msg::MenuWindow.text()).items([
@@ -141,7 +186,6 @@ pub fn build_menus(dark: bool) -> Vec<Menu> {
     vec![
         #[cfg(target_os = "macos")]
         app_menu,
-        #[cfg(not(target_os = "macos"))]
         file_menu,
         edit_menu,
         view_menu,
@@ -157,66 +201,31 @@ pub(super) fn sync(cx: &mut App) {
     cx.set_menus(menus);
     set_window_menu(Msg::MenuWindow.text(), cx);
     GlobalState::global_mut(cx).set_app_menus(owned);
+    if let Some(bar) = cx
+        .try_global::<MenuBarSlot>()
+        .and_then(|slot| slot.0.as_ref()?.upgrade())
+    {
+        bar.update(cx, |bar, cx| bar.reload(cx));
+    }
 }
 
-pub(super) fn button(cx: &App) -> Option<impl IntoElement> {
+pub(super) fn menu_bar(cx: &mut App) -> Option<Entity<AppMenuBar>> {
     #[cfg(target_os = "macos")]
     {
         let _ = cx;
-        None::<gpui_kit::Div>
+        None
     }
     #[cfg(not(target_os = "macos"))]
     {
-        use gpui_kit::{
-            Anchor,
-            assets::IconName,
-            component::menu::{DropdownMenu as _, PopupMenuItem},
-        };
-
-        let dark = cx.theme().is_dark();
-        let button = crate::theme::icon_button("compact-menu", IconName::Menu, Msg::Menu.text())
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                menu.item(PopupMenuItem::new(Msg::MenuFullscreen.text()).on_click(
-                    |_, window, cx| window.dispatch_action(Box::new(ToggleFullscreen), cx),
-                ))
-                .item(
-                    PopupMenuItem::new(Msg::MenuDarkMode.text())
-                        .checked(dark)
-                        .on_click(|_, window, cx| {
-                            window.dispatch_action(Box::new(ToggleDarkMode), cx)
-                        }),
-                )
-                .separator()
-                .item(
-                    PopupMenuItem::new(Msg::MenuMinimize.text()).on_click(|_, window, cx| {
-                        window.dispatch_action(Box::new(MinimizeWindow), cx)
-                    }),
-                )
-                .item(
-                    PopupMenuItem::new(Msg::MenuZoom.text())
-                        .on_click(|_, window, cx| window.dispatch_action(Box::new(ZoomWindow), cx)),
-                )
-                .item(
-                    PopupMenuItem::new(Msg::MenuCloseWindow.text()).on_click(|_, window, cx| {
-                        window.dispatch_action(Box::new(CloseWindow), cx)
-                    }),
-                )
-                .separator()
-                .item(
-                    PopupMenuItem::new(format!("{} CLIDB…", Msg::About.text()))
-                        .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenAbout), cx)),
-                )
-                .separator()
-                .item(
-                    PopupMenuItem::new(Msg::MenuRestart.text())
-                        .on_click(|_, window, cx| window.dispatch_action(Box::new(Restart), cx)),
-                )
-                .item(
-                    PopupMenuItem::new(Msg::MenuQuit.text())
-                        .on_click(|_, window, cx| window.dispatch_action(Box::new(Quit), cx)),
-                )
-            });
-        Some(button)
+        if let Some(bar) = cx
+            .try_global::<MenuBarSlot>()
+            .and_then(|slot| slot.0.as_ref()?.upgrade())
+        {
+            return Some(bar);
+        }
+        let bar = AppMenuBar::new(cx);
+        cx.default_global::<MenuBarSlot>().0 = Some(bar.downgrade());
+        Some(bar)
     }
 }
 
@@ -247,6 +256,14 @@ mod tests {
             assert_eq!(dark_mode_checked(&dark_vi), Some(true));
             assert!(light_vi.iter().any(|m| m.name.as_ref() == "Hiển thị"));
             assert!(light_vi.iter().any(|m| m.name.as_ref() == "Cửa sổ"));
+            let file_vi = light_vi
+                .iter()
+                .find(|m| m.name.as_ref() == Msg::MenuFile.text())
+                .unwrap();
+            assert!(file_vi.items.iter().any(|item| matches!(
+                item,
+                MenuItem::Action { name, .. } if name.as_ref() == Msg::Add.text()
+            )));
 
             set_locale("en");
             let light_en = build_menus(false);

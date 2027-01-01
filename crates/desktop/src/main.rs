@@ -27,7 +27,7 @@ fn main() {
             })
             .detach();
             gpui_kit::open_window(shell::options(cx), cx, move |window, cx| {
-                window.set_window_title("CLIDB · GPUI");
+                window.set_window_title("CLIDB");
                 cx.new(|_| page)
             })
             .detach_and_log_err(cx);

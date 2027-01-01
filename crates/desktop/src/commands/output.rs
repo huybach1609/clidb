@@ -2,13 +2,10 @@ use super::*;
 use clidb_core::{CommandError, CommandEvent, execute};
 use clidb_gpui::execution::{ExecutionState, Status};
 use clidb_gpui::i18n::Msg;
-use gpui_kit::rgb;
 use std::{
     sync::mpsc::{self, Receiver, SyncSender},
     time::{Duration, Instant},
 };
-
-const TERMINAL: u32 = 0x09090b;
 
 enum Message {
     Event(CommandEvent),
@@ -157,7 +154,8 @@ impl Output {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::MEDIUM)
                     .child(name.clone()),
             )
             .child(
@@ -211,11 +209,11 @@ impl Output {
                 Status::Running => Msg::Waiting.text().into(),
                 Status::Finished(_) => Msg::NoOutput.text().into(),
             };
-            shell::content().bg(rgb(TERMINAL)).child(
+            shell::content().bg(theme::output_surface(cx)).child(
                 theme::code(cx)
-                    .px_5()
+                    .px_4()
                     .py_3()
-                    .text_color(rgb(0x71717a))
+                    .text_color(theme::output_muted())
                     .child(hint),
             )
         } else {
@@ -235,17 +233,17 @@ impl Output {
                         .filter_map(|i| {
                             run.lines().get(i).map(|line| {
                                 let color = if line.stream == "stderr" {
-                                    0xfb7185
+                                    theme::output_stderr()
                                 } else {
-                                    0xe4e4e7
+                                    theme::output_foreground()
                                 };
                                 theme::code(cx)
                                     .flex()
                                     .h_5()
                                     .px_4()
-                                    .gap_2()
-                                    .text_color(rgb(color))
-                                    .child(div().text_color(rgb(0x52525b)).child("$"))
+                                    .text_size(px(12.))
+                                    .line_height(px(20.))
+                                    .text_color(color)
                                     .child(
                                         div()
                                             .flex_1()
@@ -263,7 +261,7 @@ impl Output {
             shell::content()
                 .relative()
                 .py_2()
-                .bg(rgb(TERMINAL))
+                .bg(theme::output_surface(cx))
                 .child(lines)
                 .vertical_scrollbar(&self.scroll)
         };
@@ -275,7 +273,7 @@ impl Output {
                 .h(gpui_kit::relative(0.45))
                 .border_t_1()
                 .border_color(t.border)
-                .bg(t.muted)
+                .bg(t.secondary)
                 .child(heading)
                 .child(body),
         )
